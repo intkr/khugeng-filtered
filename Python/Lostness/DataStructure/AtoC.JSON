@@ -1,0 +1,25 @@
+{
+  "session_id": "P01",
+
+  "sequence": 42,
+  "timestamp": 42.0,
+
+  "position": {
+    "x": 100.0,
+    "y": 200.0,
+    "z": 50.0
+  },
+
+  "speed_cm_s": 135.0,
+
+  "camera_yaw": 53.0,
+  "camera_pitch": -4.0,
+
+  "region_id": "Forest_North",
+
+  "poi_nav_distance_cm": {
+    "Tower": 1830.0,
+    "Ruins": 2410.0,
+    "Cave": 3270.0
+  }
+}
