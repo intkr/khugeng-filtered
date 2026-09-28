@@ -1,0 +1,90 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "Tickable.h"
+#include "PlayerTelemetrySubsystem.generated.h"
+
+class AActor;
+
+/**
+ * Automatically records local-player navigation telemetry to CSV.
+ *
+ * Files are written to Saved/Telemetry. Quest and objective data can be
+ * supplied from Blueprint without coupling the recorder to a quest system.
+ */
+UCLASS(Config=Game, DefaultConfig)
+class KHUGENG_API UPlayerTelemetrySubsystem : public UGameInstanceSubsystem, public FTickableGameObject
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+	virtual void Tick(float DeltaTime) override;
+	virtual TStatId GetStatId() const override;
+	virtual bool IsTickable() const override;
+	virtual bool IsTickableWhenPaused() const override { return false; }
+	virtual UWorld* GetTickableGameObjectWorld() const override;
+
+	/** Sampling frequency in samples per second. Values are clamped to 5-10 Hz. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry", meta=(ClampMin="5.0", ClampMax="10.0"))
+	float SamplingRateHz = 10.0f;
+
+	/** Automatically begin a new CSV session when a playable world is available. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry")
+	bool bAutoStart = true;
+
+	UFUNCTION(BlueprintCallable, Category="Telemetry")
+	bool StartTelemetrySession();
+
+	UFUNCTION(BlueprintCallable, Category="Telemetry")
+	void StopTelemetrySession();
+
+	UFUNCTION(BlueprintPure, Category="Telemetry")
+	bool IsTelemetrySessionActive() const { return bSessionActive; }
+
+	UFUNCTION(BlueprintPure, Category="Telemetry")
+	FString GetTelemetryFilePath() const { return CsvFilePath; }
+
+	UFUNCTION(BlueprintCallable, Category="Telemetry|Objective")
+	void SetObjectiveLocation(const FVector& InObjectiveLocation);
+
+	UFUNCTION(BlueprintCallable, Category="Telemetry|Objective")
+	void SetObjectiveActor(AActor* InObjectiveActor);
+
+	UFUNCTION(BlueprintCallable, Category="Telemetry|Objective")
+	void ClearObjective();
+
+	UFUNCTION(BlueprintCallable, Category="Telemetry|Quest")
+	void SetCurrentQuest(const FString& InQuestName, bool bInCompleted);
+
+	UFUNCTION(BlueprintCallable, Category="Telemetry|Quest")
+	void SetCurrentQuestCompleted(bool bInCompleted);
+
+	UFUNCTION(BlueprintCallable, Category="Telemetry|Quest")
+	void ClearCurrentQuest();
+
+private:
+	void RecordSample();
+	void FlushPendingRows();
+	FVector ResolveObjectiveLocation(bool& bOutHasObjective) const;
+	static FString EscapeCsv(const FString& Value);
+
+	bool bSessionActive = false;
+	bool bHasObjectiveLocation = false;
+	bool bHasPreviousPlayerLocation = false;
+	float SampleAccumulator = 0.0f;
+	double SessionStartSeconds = 0.0;
+	double TotalDistanceCentimeters = 0.0;
+	FVector ObjectiveLocation = FVector::ZeroVector;
+	FVector PreviousPlayerLocation = FVector::ZeroVector;
+	TWeakObjectPtr<AActor> ObjectiveActor;
+	FString CurrentQuestName;
+	bool bCurrentQuestCompleted = false;
+	FString CsvFilePath;
+	FString PendingRows;
+	int32 PendingRowCount = 0;
+};
