@@ -1,81 +1,150 @@
-import asyncio
+import threading
 
-from app.lostness import LostnessEngine
-from app.schemas import (
-    IntentMode,
-    IntentState,
-    LostnessResult,
+from .config import (
+    AlgorithmType,
+    LostnessConfig,
 )
 
+from .types import (
+    IntentState,
+    LostnessResult,
+    TelemetryFrame,
+)
 
-class SessionRuntime:
-    def __init__(self, session_id: str):
-        self.session_id = session_id
+from .algorithms.base import LostnessAlgorithm
+from .algorithms.mock_weighted import MockWeightedAlgorithm
 
-        self.lock = asyncio.Lock()
 
-        self.intent = IntentState(
-            session_id=session_id,
+class _Session:
+    def __init__(
+        self,
+        algorithm: LostnessAlgorithm,
+    ):
+        self.algorithm = algorithm
+        self.lock = threading.RLock()
 
-            based_on_sequence=-1,
 
-            timestamp=0.0,
+class LostnessRuntime:
+    """
+    Lostness 모듈의 외부 실행 인터페이스.
 
-            mode=IntentMode.EXPLORING,
+    역할:
+    - Config 확인
+    - 알고리즘 선택
+    - 세션별 알고리즘 인스턴스 관리
+    - update/reset/remove 전달
+    """
 
-            goal_id=None,
-
-            goal_epoch=0,
+    def __init__(
+        self,
+        config: LostnessConfig | None = None,
+    ):
+        self._config = (
+            config
+            if config is not None
+            else LostnessConfig()
         )
 
-        self.engine = LostnessEngine()
+        self._sessions: dict[str, _Session] = {}
 
-        self.last_telemetry_sequence = -1
+        self._registry_lock = threading.RLock()
 
-        self.latest_result: (
-            LostnessResult | None
-        ) = None
+    def update(
+        self,
+        telemetry: TelemetryFrame,
+        intent: IntentState,
+    ) -> LostnessResult:
 
+        if telemetry.session_id != intent.session_id:
+            raise ValueError(
+                "TelemetryFrame.session_id and "
+                "IntentState.session_id do not match."
+            )
 
-class RuntimeRegistry:
-    def __init__(self):
-        self._sessions: dict[
-            str,
-            SessionRuntime,
-        ] = {}
+        session = self._get_or_create_session(
+            telemetry.session_id
+        )
 
-        self._lock = asyncio.Lock()
+        with session.lock:
+            return session.algorithm.update(
+                telemetry,
+                intent,
+            )
 
-    async def get(
+    def reset(
         self,
         session_id: str,
-    ) -> SessionRuntime:
+    ) -> None:
 
-        async with self._lock:
-            runtime = self._sessions.get(
+        with self._registry_lock:
+            session = self._sessions.get(
                 session_id
             )
 
-            if runtime is None:
-                runtime = SessionRuntime(
-                    session_id
-                )
+        if session is None:
+            return
 
-                self._sessions[
-                    session_id
-                ] = runtime
+        with session.lock:
+            session.algorithm.reset()
 
-            return runtime
-
-    async def reset(
+    def remove_session(
         self,
         session_id: str,
-    ):
-        async with self._lock:
+    ) -> None:
+
+        with self._registry_lock:
             self._sessions.pop(
                 session_id,
                 None,
             )
 
+    def clear(self) -> None:
 
-registry = RuntimeRegistry()
+        with self._registry_lock:
+            self._sessions.clear()
+
+    def _get_or_create_session(
+        self,
+        session_id: str,
+    ) -> _Session:
+
+        with self._registry_lock:
+            session = self._sessions.get(
+                session_id
+            )
+
+            if session is not None:
+                return session
+
+            session = _Session(
+                self._create_algorithm()
+            )
+
+            self._sessions[session_id] = session
+
+            return session
+
+    def _create_algorithm(
+        self,
+    ) -> LostnessAlgorithm:
+
+        if (
+            self._config.algorithm
+            == AlgorithmType.MOCK_WEIGHTED
+        ):
+            return MockWeightedAlgorithm(
+                self._config.mock_weighted
+            )
+
+        if (
+            self._config.algorithm
+            == AlgorithmType.RANDOM_FOREST
+        ):
+            raise NotImplementedError(
+                "RandomForestAlgorithm is not implemented yet."
+            )
+
+        raise ValueError(
+            f"Unsupported Lostness algorithm: "
+            f"{self._config.algorithm}"
+        )
