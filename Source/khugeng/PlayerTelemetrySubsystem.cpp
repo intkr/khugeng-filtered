@@ -13,8 +13,7 @@
 
 namespace PlayerTelemetry
 {
-	constexpr int32 RowsPerFlush = 20;
-	const TCHAR* CsvHeader = TEXT("timestamp_utc,session_elapsed_seconds,player_x_cm,player_y_cm,player_z_cm,objective_distance_cm,camera_pitch_deg,camera_yaw_deg,camera_roll_deg,current_quest,quest_completed,total_distance_cm\n");
+	const TCHAR* CsvHeader = TEXT("timestamp_utc,session_elapsed_seconds,player_x_cm,player_y_cm,player_z_cm,objective_distance_cm,camera_pitch_deg,camera_yaw_deg,camera_roll_deg,current_quest,current_objective_id,current_objective_name,quest_completed,total_distance_cm\n");
 }
 
 void UPlayerTelemetrySubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -53,9 +52,11 @@ void UPlayerTelemetrySubsystem::Tick(float DeltaTime)
 	const float SampleInterval = 1.0f / ClampedRate;
 	SampleAccumulator += DeltaTime;
 
-	while (SampleAccumulator >= SampleInterval)
+	if (SampleAccumulator >= SampleInterval)
 	{
-		SampleAccumulator -= SampleInterval;
+		// Never try to recreate missed samples after a slow frame. A catch-up loop
+		// can amplify an existing hitch by doing many samples in the next frame.
+		SampleAccumulator = FMath::Fmod(SampleAccumulator, SampleInterval);
 		RecordSample();
 	}
 }
@@ -105,7 +106,8 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 	TotalDistanceCentimeters = 0.0;
 	bHasPreviousPlayerLocation = false;
 	PendingRows.Reset();
-	PendingRowCount = 0;
+	// Reserve several minutes of 10 Hz rows to avoid repeated reallocations.
+	PendingRows.Reserve(1024 * 1024);
 
 	UE_LOG(LogTemp, Log, TEXT("Telemetry: recording to %s"), *CsvFilePath);
 	return true;
@@ -128,6 +130,8 @@ void UPlayerTelemetrySubsystem::SetObjectiveLocation(const FVector& InObjectiveL
 	ObjectiveActor.Reset();
 	ObjectiveLocation = InObjectiveLocation;
 	bHasObjectiveLocation = true;
+	CurrentObjectiveId.Reset();
+	CurrentObjectiveName.Reset();
 }
 
 void UPlayerTelemetrySubsystem::SetObjectiveActor(AActor* InObjectiveActor)
@@ -136,10 +140,18 @@ void UPlayerTelemetrySubsystem::SetObjectiveActor(AActor* InObjectiveActor)
 	bHasObjectiveLocation = false;
 }
 
+void UPlayerTelemetrySubsystem::SetCurrentObjective(const FString& InObjectiveId, const FString& InObjectiveName)
+{
+	CurrentObjectiveId = InObjectiveId;
+	CurrentObjectiveName = InObjectiveName;
+}
+
 void UPlayerTelemetrySubsystem::ClearObjective()
 {
 	ObjectiveActor.Reset();
 	bHasObjectiveLocation = false;
+	CurrentObjectiveId.Reset();
+	CurrentObjectiveName.Reset();
 }
 
 void UPlayerTelemetrySubsystem::SetCurrentQuest(const FString& InQuestName, bool bInCompleted)
@@ -186,7 +198,7 @@ void UPlayerTelemetrySubsystem::RecordSample()
 	const double ElapsedSeconds = FPlatformTime::Seconds() - SessionStartSeconds;
 
 	PendingRows += FString::Printf(
-		TEXT("%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%s,%s,%.3f\n"),
+		TEXT("%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%s,%s,%s,%s,%.3f\n"),
 		*FDateTime::UtcNow().ToIso8601(),
 		ElapsedSeconds,
 		PlayerLocation.X,
@@ -197,14 +209,11 @@ void UPlayerTelemetrySubsystem::RecordSample()
 		CameraRotation.Yaw,
 		CameraRotation.Roll,
 		*EscapeCsv(CurrentQuestName),
+		*EscapeCsv(CurrentObjectiveId),
+		*EscapeCsv(CurrentObjectiveName),
 		bCurrentQuestCompleted ? TEXT("true") : TEXT("false"),
 		TotalDistanceCentimeters);
 
-	++PendingRowCount;
-	if (PendingRowCount >= PlayerTelemetry::RowsPerFlush)
-	{
-		FlushPendingRows();
-	}
 }
 
 void UPlayerTelemetrySubsystem::FlushPendingRows()
@@ -221,7 +230,6 @@ void UPlayerTelemetrySubsystem::FlushPendingRows()
 	}
 
 	PendingRows.Reset();
-	PendingRowCount = 0;
 }
 
 FVector UPlayerTelemetrySubsystem::ResolveObjectiveLocation(bool& bOutHasObjective) const

@@ -56,6 +56,9 @@ public:
 	void SetObjectiveActor(AActor* InObjectiveActor);
 
 	UFUNCTION(BlueprintCallable, Category="Telemetry|Objective")
+	void SetCurrentObjective(const FString& InObjectiveId, const FString& InObjectiveName);
+
+	UFUNCTION(BlueprintCallable, Category="Telemetry|Objective")
 	void ClearObjective();
 
 	UFUNCTION(BlueprintCallable, Category="Telemetry|Quest")
@@ -83,8 +86,9 @@ private:
 	FVector PreviousPlayerLocation = FVector::ZeroVector;
 	TWeakObjectPtr<AActor> ObjectiveActor;
 	FString CurrentQuestName;
+	FString CurrentObjectiveId;
+	FString CurrentObjectiveName;
 	bool bCurrentQuestCompleted = false;
 	FString CsvFilePath;
 	FString PendingRows;
-	int32 PendingRowCount = 0;
 };
