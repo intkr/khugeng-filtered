@@ -13,6 +13,7 @@ from .types import (
 
 from .algorithms.base import LostnessAlgorithm
 from .algorithms.mock_weighted import MockWeightedAlgorithm
+from .algorithms.hybrid import HybridAlgorithm
 
 
 class _Session:
@@ -134,6 +135,11 @@ class LostnessRuntime:
         ):
             return MockWeightedAlgorithm(
                 self._config.mock_weighted
+            )
+
+        if self._config.algorithm == AlgorithmType.HYBRID:
+            return HybridAlgorithm(
+                self._config.hybrid
             )
 
         if (

@@ -5,12 +5,13 @@ from enum import Enum
 class AlgorithmType(str, Enum):
     MOCK_WEIGHTED = "mock_weighted"
     RANDOM_FOREST = "random_forest"
+    HYBRID = "hybrid"
 
 
 # ============================================================
 # 현재 사용할 알고리즘
 # 이것만 바꾸면 됨
-ALGORITHM = AlgorithmType.MOCK_WEIGHTED
+ALGORITHM = AlgorithmType.HYBRID
 # ============================================================
 
 # ============================================================
@@ -48,12 +49,39 @@ class RandomForestConfig:
     probability_threshold: float = 0.65
     window_seconds: float = 20.0
 
+@dataclass(frozen=True)
+class HybridConfig:
+    # Sliding Window
+    window_seconds: float = 20.0
+    minimum_window_seconds: float = 6.0
+    grace_seconds: float = 5.0
+
+    # Movement / Hesitation
+    stop_speed_cm_s: float = 10.0
+    movement_epsilon_cm: float = 1.0
+
+    # XYZ-based Revisit
+    revisit_radius_cm: float = 300.0
+    departure_radius_cm: float = 900.0
+    anchor_spacing_cm: float = 400.0
+    revisit_min_elapsed_seconds: float = 8.0
+    revisit_min_travel_cm: float = 1000.0
+    revisit_full_count: int = 3
+    max_anchors: int = 2000
+
+    # Hybrid Formula
+    weight_efficiency: float = 0.45
+    weight_hesitation: float = 0.40
+    weight_revisit: float = 0.15
+
+    # Decision
+    lost_threshold: float = 0.60
 
 # ============================================================
 @dataclass(frozen=True)
 class LostnessConfig:
     # 여기서 현재 사용할 알고리즘을 선택
-    algorithm: AlgorithmType = AlgorithmType.MOCK_WEIGHTED
+    algorithm: AlgorithmType = ALGORITHM
 
     # 각 알고리즘 설정값
     mock_weighted: MockWeightedConfig = field(
@@ -62,4 +90,8 @@ class LostnessConfig:
 
     random_forest: RandomForestConfig = field(
         default_factory=RandomForestConfig
+    )
+
+    hybrid: HybridConfig = field(
+    default_factory=HybridConfig
     )
