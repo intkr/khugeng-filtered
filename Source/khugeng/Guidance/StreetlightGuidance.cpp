@@ -35,23 +35,15 @@ void AStreetlightGuidance::StartTimers(float Duration, float Delay, float Animat
 	UE_LOG(LogGuidance, Log, TEXT("Starting timers at %.1fs - Duration = %.1f, Delay = %.1f."), Seconds, Duration, Delay);
 
 	FTimerManager& TimerManager = GetWorldTimerManager();
-	
-	SetTimerOrCall(IntroAnimationTimerHandle, &AStreetlightGuidance::PlayIntroAnimation, Delay);
-	SetTimerOrCall(OutroAnimationTimerHandle, &AStreetlightGuidance::PlayOutroAnimation, Delay + Duration - AnimationDuration);
-	SetTimerOrCall(LifetimeTimerHandle, &AStreetlightGuidance::DestroySelf, Delay + Duration);
-}
 
-void AStreetlightGuidance::SetTimerOrCall(FTimerHandle& Handle, void(AStreetlightGuidance::*Function)(), float Delay)
-{
-	if (Delay <= 0.0f)
-	{
-		(this->*Function)();
-	}
-	else
-	{
-		FTimerManager& TimerManager = GetWorldTimerManager();
-		TimerManager.SetTimer(Handle, this, Function, Delay);
-	}
+	TFunction<void()> F = [this]() {
+		PlayIntroAnimation();
+		};
+
+
+	SetTimerOrCall(IntroAnimationTimerHandle, ToTFunction<AStreetlightGuidance>(this, &AStreetlightGuidance::PlayIntroAnimation), Delay);
+	SetTimerOrCall(OutroAnimationTimerHandle, ToTFunction<AStreetlightGuidance>(this, &AStreetlightGuidance::PlayOutroAnimation), Delay + Duration - AnimationDuration);
+	SetTimerOrCall(LifetimeTimerHandle, ToTFunction<AStreetlightGuidance>(this, &AStreetlightGuidance::DestroySelf), Delay + Duration);
 }
 
 float AStreetlightGuidance::GetAnimationDuration(float Lifetime)
@@ -64,11 +56,8 @@ void AStreetlightGuidance::SetupAnimation(float Duration)
 {
 	UCurveFloat* Curve = NewObject<UCurveFloat>(this);
 	FRichCurve& FloatCurve = Curve->FloatCurve;
-	FKeyHandle KeyHandle;
-	KeyHandle = FloatCurve.UpdateOrAddKey(0.0f, 0.0f);
-	FloatCurve.SetKeyInterpMode(KeyHandle, RCIM_Cubic);
-	KeyHandle = FloatCurve.UpdateOrAddKey(Duration, Intensity);
-	FloatCurve.SetKeyInterpMode(KeyHandle, RCIM_Cubic);
+	AddToCurve(FloatCurve, 0.0f, 0.0f, RCIM_Cubic);
+	AddToCurve(FloatCurve, Duration, Intensity, RCIM_Cubic);
 
 	FOnTimelineFloat ProgressCallback;
 	ProgressCallback.BindUFunction(this, FName("OnTimelineFloat"));

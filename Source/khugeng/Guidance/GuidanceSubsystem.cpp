@@ -20,15 +20,39 @@ void UGuidanceSubsystem::LoadStreetlightSpawnpoints(const TArray<USplineComponen
     StreetlightGraph->ExtractSpawnpointLocations(Splines, Locations);
 }
 
+void UGuidanceSubsystem::LoadBirdGuidanceClasses(const TArray<TSubclassOf<ALinearMovementGuidance>>& BirdTypes)
+{
+    BirdClasses.Append(BirdTypes);
+    UE_LOG(LogGuidance, Log, TEXT("Assigned %d class types for birds."), BirdClasses.Num());
+}
+
 void UGuidanceSubsystem::ProvideGuidance(FVector Location, FVector Destination)
 {
-    //ProvideBirdGuidance();
+    ProvideBirdGuidance(Location, Destination, FLinearMovementGuidanceParameters());
     ProvideLightGuidance(Location, Destination);
 }
 
-void UGuidanceSubsystem::ProvideBirdGuidance(FVector Location, FVector Destination)
+void UGuidanceSubsystem::ProvideBirdGuidance(FVector Location, FVector Destination, FLinearMovementGuidanceParameters Parameters)
 {
-    // TODO
+    if (BirdClasses.IsEmpty())
+    {
+        return;
+    }
+    
+    const auto& Class = BirdClasses[FMath::RandRange(0, BirdClasses.Num() - 1)];
+
+    FVector Direction = Destination - Location;
+    Direction.Z = 0.0;
+    FRotator Rotation = Direction.GetSafeNormal().Rotation();
+
+    FVector SpawnLocation = Location;
+    SpawnLocation.Z = FMath::RandRange(Parameters.HeightRange.X, Parameters.HeightRange.Y);
+    FActorSpawnParameters SpawnParameters;
+    ALinearMovementGuidance* Bird = GetWorld()->SpawnActor<ALinearMovementGuidance>(Class, SpawnLocation, Rotation, SpawnParameters);
+
+    float MinimumBirdLifeTime = 1.0f;
+    float BirdLifetime = FMath::Max((float)(Direction.Length() / Parameters.Speed), MinimumBirdLifeTime);
+    Bird->InitializeGuide(BirdLifetime, Parameters);
 }
 
 void UGuidanceSubsystem::ProvideLightGuidance(FVector Location, FVector Destination, FVector Offset)

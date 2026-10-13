@@ -27,7 +27,6 @@ public:
 private:
 	void InitializeLightParameters();
 	void StartTimers(float Duration, float Delay, float AnimationDuration);
-	void SetTimerOrCall(FTimerHandle& Handle, void (AStreetlightGuidance::*Function)(), float Delay);
 	float GetAnimationDuration(float Lifetime);
 	void SetupAnimation(float Duration);
 	

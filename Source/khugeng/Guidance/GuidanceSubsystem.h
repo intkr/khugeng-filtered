@@ -9,6 +9,7 @@
 #include "GuidanceUtils.h"
 #include "StreetlightGuidance.h"
 #include "StreetlightGraph.h"
+#include "LinearMovementGuidance.h"
 
 #include "GuidanceSubsystem.generated.h"
 
@@ -24,6 +25,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Load Spawnpoints for Streetlight Guidance"))
 	void LoadStreetlightSpawnpoints(const TArray<USplineComponent*>& Splines, const TArray<FVector>& Locations);
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Load Bird Guidance"))
+	void LoadBirdGuidanceClasses(const TArray<TSubclassOf<ALinearMovementGuidance>>& BirdTypes);
 
 	// Spawns a guidance Actor.
 	// An optional parameter to specify a desired type of guidance may be added in the future
@@ -31,7 +34,7 @@ public:
 	void ProvideGuidance(FVector Location, FVector Destination);
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Provide Environmental Guidance (Birds)"))
-	void ProvideBirdGuidance(FVector Location, FVector Destination);
+	void ProvideBirdGuidance(FVector Location, FVector Destination, FLinearMovementGuidanceParameters Parameters);
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Provide Environmental Guidance (Streetlights)"))
 	void ProvideLightGuidance(FVector Location, FVector Destination, FVector Offset = FVector(0.0, 0.0, 359.0));
@@ -41,6 +44,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UStreetlightGraph> StreetlightGraph;
+
+	UPROPERTY()
+	TArray<TSubclassOf<ALinearMovementGuidance>> BirdClasses;
 
 	// arbitrary light parameters
 	const int32 MaxLightsPerRequest = 5;
