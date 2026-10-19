@@ -1,0 +1,8 @@
+{
+  "model": "intent_rf.joblib",
+  "version": 1,
+  "sample_rate_hz": 1,
+  "window_sec": 20,
+  "features": ["progress_rate", "no_progress_sec", "revisit_count", "backtrack_ratio", "stop_ratio", "yaw_scan_deg"],
+  "labels": ["GOAL_PROGRESS", "INTENTIONAL_DETOUR"]
+}
