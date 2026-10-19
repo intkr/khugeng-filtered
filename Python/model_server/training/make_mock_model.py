@@ -22,11 +22,22 @@ SPEC = json.loads((ROOT / "feature_spec.json").read_text(encoding="utf-8"))
 # 피처별 대략적인 값 범위 (임의 데이터 생성용)
 RANGES = {
     "progress_rate": (-600.0, 600.0),
+    "progress_rate_short": (-600.0, 600.0),
     "no_progress_sec": (0.0, 20.0),
-    "revisit_count": (0.0, 5.0),
     "backtrack_ratio": (0.0, 1.0),
+    "goal_progress_ratio": (-1.0, 1.0),
+    "goal_elapsed_sec": (0.0, 300.0),
+    "speed_mean": (0.0, 600.0),
+    "speed_cv": (0.0, 2.0),
     "stop_ratio": (0.0, 1.0),
+    "path_straightness": (0.0, 1.0),
+    "heading_change_deg": (0.0, 1500.0),
     "yaw_scan_deg": (0.0, 1500.0),
+    "yaw_scan_short": (0.0, 600.0),
+    "yaw_reversal_count": (0.0, 10.0),
+    "revisit_count": (0.0, 5.0),
+    "region_change_count": (0.0, 10.0),
+    "other_poi_approach_rate": (-600.0, 600.0),
 }
 
 

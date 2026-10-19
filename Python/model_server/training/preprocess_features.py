@@ -6,7 +6,7 @@
 app/features.py의 compute_features()를 호출해 결과를 저장하는 래퍼다.
 
   CSV 읽기 → sample_rate_hz(1Hz)로 다운샘플링 → frame을 순서대로 window에 추가
-  → compute_features(window, goal_id) → 피처 테이블 저장
+  → compute_features(window, goal_id, GoalContext) → 피처 테이블 저장
 
 입력 CSV (한 행 = 수집 tick 1개, 5~10Hz). 단위는 Telemetry와 같이 cm, cm/s, deg, s.
   필수: timestamp, pos_x, pos_y, pos_z, vel_x, vel_y, vel_z,
@@ -113,12 +113,15 @@ def process_session(path: Path, session_id: str) -> pd.DataFrame:
     has_label = "intent_label" in df.columns
 
     rows, window, cur_goal = [], [], None
+    ctx = features.GoalContext()                # Goal 시작 시점 (서버 Session.goal_ctx와 동일)
     for seq, (_, r) in enumerate(df.iterrows(), start=1):
         frame = row_to_frame(r, seq, session_id, pois)
         goal = _opt_str(r["goal_id"]) if has_goal else None
         if goal != cur_goal:                    # Goal 변경 → 기존 window 폐기 (서버 change_goal과 동일)
             window, cur_goal = [], goal
+            ctx.reset()
         window = features.recent(window + [frame])
+        ctx.update(frame, goal)
 
         row = {
             "session_id": session_id,
@@ -130,7 +133,7 @@ def process_session(path: Path, session_id: str) -> pd.DataFrame:
         }
         if has_label:
             row["intent_label"] = _opt_str(r["intent_label"])
-        row.update(features.compute_features(window, goal))
+        row.update(features.compute_features(window, goal, ctx))
         rows.append(row)
     return pd.DataFrame(rows)
 

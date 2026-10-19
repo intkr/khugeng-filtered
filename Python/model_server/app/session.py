@@ -18,6 +18,7 @@ class Session:
         self.last_response: TickResponse | None = None
         self.last_external_sequence = -1             # external 모드에서 마지막으로 반영한 based_on_sequence
         self.lostness = LostnessEngine(session_id)
+        self.goal_ctx = features.GoalContext()       # Goal 시작 시점 (window 밖에서 유지)
 
     def intent(self) -> IntentOut:
         return IntentOut(mode=self.mode, goal_id=self.goal_id, goal_epoch=self.goal_epoch)
@@ -26,9 +27,15 @@ class Session:
         self.last_sequence = frame.sequence
         self.window = features.recent(self.window + [frame])
 
+    def current_features(self) -> dict[str, float]:
+        """현재 window·Goal 기준 B 피처. 오프라인 preprocess_features와 같은 순서로 GoalContext를 갱신한다."""
+        if self.window:
+            self.goal_ctx.update(self.window[-1], self.goal_id)
+        return features.compute_features(self.window, self.goal_id, self.goal_ctx)
+
     # ---- B: model 모드 ----
     def update_intent(self, predictor) -> IntentOut:
-        label = predictor.predict(features.compute_features(self.window, self.goal_id))
+        label = predictor.predict(self.current_features())
         if label == "GOAL_PROGRESS":
             self.detour = False
             candidate = features.candidate_goal(self.window)
@@ -47,6 +54,9 @@ class Session:
         self.mode = "COMMITTED" if goal_id else "EXPLORING"
         self.detour = False
         self.window = self.window[-1:]               # 기존 window 폐기, 현재 frame부터 다시 쌓음
+        self.goal_ctx.reset()                        # Goal 시작 시점도 window와 같은 frame부터
+        if self.window:
+            self.goal_ctx.update(self.window[-1], goal_id)
         # LostScore 초기화 + grace 시작은 lostness 라이브러리가 goal_epoch 변화를 보고 직접 처리
 
     # ---- B: external 모드 주입 ----

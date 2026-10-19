@@ -1,8 +1,27 @@
 {
   "model": "intent_rf.joblib",
-  "version": 1,
+  "version": 2,
   "sample_rate_hz": 1,
   "window_sec": 20,
-  "features": ["progress_rate", "no_progress_sec", "revisit_count", "backtrack_ratio", "stop_ratio", "yaw_scan_deg"],
+  "short_window_sec": 5,
+  "features": [
+    "progress_rate",
+    "progress_rate_short",
+    "no_progress_sec",
+    "backtrack_ratio",
+    "goal_progress_ratio",
+    "goal_elapsed_sec",
+    "speed_mean",
+    "speed_cv",
+    "stop_ratio",
+    "path_straightness",
+    "heading_change_deg",
+    "yaw_scan_deg",
+    "yaw_scan_short",
+    "yaw_reversal_count",
+    "revisit_count",
+    "region_change_count",
+    "other_poi_approach_rate"
+  ],
   "labels": ["GOAL_PROGRESS", "INTENTIONAL_DETOUR"]
 }
