@@ -8,6 +8,7 @@
 #include "PlayerTelemetrySubsystem.generated.h"
 
 class AActor;
+class APawn;
 
 /**
  * Automatically records local-player navigation telemetry to CSV.
@@ -36,6 +37,10 @@ public:
 	/** Automatically begin a new CSV session when a playable world is available. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry")
 	bool bAutoStart = true;
+
+	/** Maximum navigation path queries per second; CSV samples reuse the last result. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Objective", meta=(ClampMin="0.1", ClampMax="10.0"))
+	float NavigationQueryRateHz = 1.0f;
 
 	UFUNCTION(BlueprintCallable, Category="Telemetry")
 	bool StartTelemetrySession();
@@ -74,6 +79,8 @@ private:
 	void RecordSample();
 	void FlushPendingRows();
 	FVector ResolveObjectiveLocation(bool& bOutHasObjective) const;
+	double ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn);
+	void InvalidateNavigationDistance();
 	static FString EscapeCsv(const FString& Value);
 
 	bool bSessionActive = false;
@@ -91,4 +98,7 @@ private:
 	bool bCurrentQuestCompleted = false;
 	FString CsvFilePath;
 	FString PendingRows;
+	double CachedNavigationDistanceCm = -1.0;
+	double LastNavigationQuerySeconds = 0.0;
+	bool bNavigationQueryValid = false;
 };

@@ -10,10 +10,12 @@
 #include "Misc/DateTime.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "NavigationPath.h"
+#include "NavigationSystem.h"
 
 namespace PlayerTelemetry
 {
-	const TCHAR* CsvHeader = TEXT("timestamp_utc,session_elapsed_seconds,player_x_cm,player_y_cm,player_z_cm,objective_distance_cm,camera_pitch_deg,camera_yaw_deg,camera_roll_deg,current_quest,current_objective_id,current_objective_name,quest_completed,total_distance_cm\n");
+	const TCHAR* CsvHeader = TEXT("timestamp_utc,session_elapsed_seconds,player_x_cm,player_y_cm,player_z_cm,objective_distance_cm,nav_path_distance_cm,camera_pitch_deg,camera_yaw_deg,camera_roll_deg,current_quest,current_objective_id,current_objective_name,quest_completed,total_distance_cm\n");
 }
 
 void UPlayerTelemetrySubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -105,6 +107,7 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 	SessionStartSeconds = FPlatformTime::Seconds();
 	TotalDistanceCentimeters = 0.0;
 	bHasPreviousPlayerLocation = false;
+	InvalidateNavigationDistance();
 	PendingRows.Reset();
 	// Reserve several minutes of 10 Hz rows to avoid repeated reallocations.
 	PendingRows.Reserve(1024 * 1024);
@@ -130,6 +133,7 @@ void UPlayerTelemetrySubsystem::SetObjectiveLocation(const FVector& InObjectiveL
 	ObjectiveActor.Reset();
 	ObjectiveLocation = InObjectiveLocation;
 	bHasObjectiveLocation = true;
+	InvalidateNavigationDistance();
 	CurrentObjectiveId.Reset();
 	CurrentObjectiveName.Reset();
 }
@@ -138,6 +142,7 @@ void UPlayerTelemetrySubsystem::SetObjectiveActor(AActor* InObjectiveActor)
 {
 	ObjectiveActor = InObjectiveActor;
 	bHasObjectiveLocation = false;
+	InvalidateNavigationDistance();
 }
 
 void UPlayerTelemetrySubsystem::SetCurrentObjective(const FString& InObjectiveId, const FString& InObjectiveName)
@@ -150,6 +155,7 @@ void UPlayerTelemetrySubsystem::ClearObjective()
 {
 	ObjectiveActor.Reset();
 	bHasObjectiveLocation = false;
+	InvalidateNavigationDistance();
 	CurrentObjectiveId.Reset();
 	CurrentObjectiveName.Reset();
 }
@@ -192,19 +198,23 @@ void UPlayerTelemetrySubsystem::RecordSample()
 	bool bHasObjective = false;
 	const FVector CurrentObjectiveLocation = ResolveObjectiveLocation(bHasObjective);
 	const double ObjectiveDistance = bHasObjective ? FVector::Distance(PlayerLocation, CurrentObjectiveLocation) : -1.0;
+	const double NavigationDistance = bHasObjective
+		? ResolveNavigationDistance(PlayerLocation, CurrentObjectiveLocation, PlayerPawn)
+		: -1.0;
 	const FRotator CameraRotation = PlayerController->PlayerCameraManager
 		? PlayerController->PlayerCameraManager->GetCameraRotation()
 		: PlayerController->GetControlRotation();
 	const double ElapsedSeconds = FPlatformTime::Seconds() - SessionStartSeconds;
 
 	PendingRows += FString::Printf(
-		TEXT("%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%s,%s,%s,%s,%.3f\n"),
+		TEXT("%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%s,%s,%s,%s,%.3f\n"),
 		*FDateTime::UtcNow().ToIso8601(),
 		ElapsedSeconds,
 		PlayerLocation.X,
 		PlayerLocation.Y,
 		PlayerLocation.Z,
 		ObjectiveDistance,
+		NavigationDistance,
 		CameraRotation.Pitch,
 		CameraRotation.Yaw,
 		CameraRotation.Roll,
@@ -214,6 +224,36 @@ void UPlayerTelemetrySubsystem::RecordSample()
 		bCurrentQuestCompleted ? TEXT("true") : TEXT("false"),
 		TotalDistanceCentimeters);
 
+}
+
+double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn)
+{
+	const double Now = FPlatformTime::Seconds();
+	const double QueryInterval = 1.0 / FMath::Clamp(NavigationQueryRateHz, 0.1f, 10.0f);
+	if (bNavigationQueryValid && Now - LastNavigationQuerySeconds < QueryInterval)
+	{
+		return CachedNavigationDistanceCm;
+	}
+
+	bNavigationQueryValid = true;
+	LastNavigationQuerySeconds = Now;
+	CachedNavigationDistanceCm = -1.0;
+	if (UNavigationSystemV1* NavigationSystem = UNavigationSystemV1::GetCurrent(GetWorld()))
+	{
+		const UNavigationPath* Path = NavigationSystem->FindPathToLocationSynchronously(
+			GetWorld(), PlayerLocation, GoalLocation, PlayerPawn);
+		if (Path && Path->IsValid() && !Path->IsPartial())
+		{
+			CachedNavigationDistanceCm = Path->GetPathLength();
+		}
+	}
+	return CachedNavigationDistanceCm;
+}
+
+void UPlayerTelemetrySubsystem::InvalidateNavigationDistance()
+{
+	bNavigationQueryValid = false;
+	CachedNavigationDistanceCm = -1.0;
 }
 
 void UPlayerTelemetrySubsystem::FlushPendingRows()
