@@ -5,14 +5,28 @@ from fastapi import FastAPI, HTTPException
 from .schemas import TelemetryFrame, TickResponse, IntentState, GoalChanged, IntentAck
 from .session import SessionStore
 from .predictor import IntentPredictor
+from .rule_predictor import RuleBasedPredictor
 
-INTENT_SOURCE = os.getenv("INTENT_SOURCE", "model")   # "model" | "external"
-if INTENT_SOURCE not in ("model", "external"):
-    raise ValueError(f"INTENT_SOURCE는 model 또는 external이어야 합니다: {INTENT_SOURCE!r}")
+
+def _check_choice(name: str, value: str, choices: tuple[str, ...]) -> str:
+    if value not in choices:
+        raise ValueError(f"{name}는 {' 또는 '.join(choices)}이어야 합니다: {value!r}")
+    return value
+
+
+def make_predictor(source: str, model: str):
+    """external이면 INTENT_MODEL과 무관하게 None (기존 동작)."""
+    if source != "model":
+        return None
+    return RuleBasedPredictor() if model == "rule" else IntentPredictor()
+
+
+INTENT_SOURCE = _check_choice("INTENT_SOURCE", os.getenv("INTENT_SOURCE", "model"), ("model", "external"))
+INTENT_MODEL = _check_choice("INTENT_MODEL", os.getenv("INTENT_MODEL", "rf"), ("rf", "rule"))
 
 app = FastAPI()
 store = SessionStore()                                 # 서버가 켜져 있는 동안 메모리에 유지
-predictor = IntentPredictor() if INTENT_SOURCE == "model" else None   # 시작 시 1회 로드
+predictor = make_predictor(INTENT_SOURCE, INTENT_MODEL)   # 시작 시 1회 로드
 
 @app.get("/health")
 def health():

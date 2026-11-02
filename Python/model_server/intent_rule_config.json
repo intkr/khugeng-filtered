@@ -1,0 +1,14 @@
+{
+  "detour": {
+    "other_poi_approach_min_cm_s": 50.0,
+    "path_straightness_min": 0.7,
+    "stop_ratio_max": 0.3,
+    "veto_yaw_reversal_min": 4,
+    "veto_revisit_min": 2,
+    "enter_consecutive_ticks": 3
+  },
+  "progress": {
+    "progress_rate_min_cm_s": 0.0,
+    "backtrack_ratio_max": 0.3
+  }
+}

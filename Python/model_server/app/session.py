@@ -19,6 +19,8 @@ class Session:
         self.last_external_sequence = -1             # external 모드에서 마지막으로 반영한 based_on_sequence
         self.lostness = LostnessEngine(session_id)
         self.goal_ctx = features.GoalContext()       # Goal 시작 시점 (window 밖에서 유지)
+        self._intent_src = None                      # main이 넘긴 공유 predictor
+        self._intent_model = None                    # 이 세션 전용 인스턴스 (규칙 기반의 디바운스 상태 보관)
 
     def intent(self) -> IntentOut:
         return IntentOut(mode=self.mode, goal_id=self.goal_id, goal_epoch=self.goal_epoch)
@@ -35,7 +37,11 @@ class Session:
 
     # ---- B: model 모드 ----
     def update_intent(self, predictor) -> IntentOut:
-        label = predictor.predict(self.current_features())
+        if predictor is not self._intent_src:        # 상태가 있는 predictor는 세션마다 따로 (RF는 그대로 공유)
+            self._intent_src = predictor
+            for_session = getattr(predictor, "for_session", None)
+            self._intent_model = for_session() if for_session else predictor
+        label = self._intent_model.predict(self.current_features())
         if label == "GOAL_PROGRESS":
             self.detour = False
             candidate = features.candidate_goal(self.window)
@@ -53,6 +59,8 @@ class Session:
         self.goal_id = goal_id
         self.mode = "COMMITTED" if goal_id else "EXPLORING"
         self.detour = False
+        if (reset := getattr(self._intent_model, "reset", None)) is not None:
+            reset()                                  # 규칙 기반 디바운스 카운터 초기화
         self.window = self.window[-1:]               # 기존 window 폐기, 현재 frame부터 다시 쌓음
         self.goal_ctx.reset()                        # Goal 시작 시점도 window와 같은 frame부터
         if self.window:
