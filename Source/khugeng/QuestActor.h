@@ -4,14 +4,16 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TimerManager.h"
 #include "QuestActor.generated.h"
 
 class AQuestObjectiveActor;
+class UQuestCompassWidget;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FQuestSimpleSignature);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FQuestObjectiveChangedSignature, AQuestObjectiveActor*, Objective);
 
-/** Runs an ordered list of objective actors and updates player telemetry automatically. */
+/** Runs ordered or randomly selected objectives and updates player telemetry automatically. */
 UCLASS(Blueprintable)
 class KHUGENG_API AQuestActor : public AActor
 {
@@ -26,9 +28,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest")
 	FText QuestName;
 
-	/** Objectives are completed in array order. Assign level instances here. */
+	/** Assign level instances here. Used as the candidate pool when random selection is enabled. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Quest")
 	TArray<TObjectPtr<AQuestObjectiveActor>> Objectives;
+
+	/** Pick distinct objectives in random order each time a new quest starts. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Selection")
+	bool bUseRandomObjectives = false;
+
+	/** If fewer valid, distinct candidates exist, use all available candidates. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Selection", meta=(EditCondition="bUseRandomObjectives", ClampMin="1", UIMin="1"))
+	int32 RandomObjectiveCount = 3;
+
+	/** The visit order for this run. CurrentObjectiveIndex indexes this array. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Quest|Progress")
+	TArray<TObjectPtr<AQuestObjectiveActor>> SelectedObjectives;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest")
 	bool bAutoStart = true;
@@ -41,6 +55,28 @@ public:
 
 	UPROPERTY(BlueprintReadOnly, Category="Quest")
 	int32 CurrentObjectiveIndex = INDEX_NONE;
+
+	/** Map north as world yaw. 0 = +X, 90 = +Y. Shared with the camera compass. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Direction")
+	float NorthYawDegrees = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Direction")
+	bool bShowCompass = true;
+
+	/** Captured once per objective; never tracks subsequent player movement. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Quest|Direction")
+	FText CurrentObjectiveDirection;
+
+	/** Once per objective when a player position is available, including late spawning. */
+	UPROPERTY(BlueprintAssignable, Category="Quest|Direction")
+	FQuestSimpleSignature OnObjectiveDirectionReady;
+
+	UFUNCTION(BlueprintPure, Category="Quest|Direction")
+	FText GetCurrentObjectiveInstruction() const;
+
+	/** Uses camera yaw, not the character mesh facing direction. */
+	UFUNCTION(BlueprintPure, Category="Quest|Direction")
+	FText GetPlayerFacingDirection() const;
 
 	UPROPERTY(BlueprintAssignable, Category="Quest")
 	FQuestSimpleSignature OnQuestStarted;
@@ -65,11 +101,19 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION()
 	void HandleObjectiveCompleted(AQuestObjectiveActor* CompletedObjective);
 
 private:
+	bool CaptureObjectiveDirection();
+	void RetryObjectiveDirection();
+	void EnsureCompass();
+	FTimerHandle DirectionRetryTimer;
+	UPROPERTY(Transient)
+	TObjectPtr<UQuestCompassWidget> CompassWidget;
+	void BuildObjectiveSequence();
 	void ActivateCurrentObjective();
 	FString GetTelemetryQuestName() const;
 };
