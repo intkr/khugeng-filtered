@@ -173,6 +173,7 @@ bool FGuidanceResponseProcessor::TryProcessReply(
 		return false;
 	}
 
+	UE_LOG(LogTemp, Log, TEXT("%s"), *Reply.Body);
 	// The templated reader is usable without linking the Json module.
 	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Reply.Body);
 	EJsonNotation Type;

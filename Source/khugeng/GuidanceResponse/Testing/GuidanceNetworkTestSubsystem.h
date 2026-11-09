@@ -19,6 +19,9 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 
+	// temporary until i remove all the slop
+	void SendSample(const FString& Sample);
+
 private:
 	enum class EPhase : uint8
 	{

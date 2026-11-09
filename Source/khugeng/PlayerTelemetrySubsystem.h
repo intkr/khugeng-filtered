@@ -77,6 +77,7 @@ public:
 
 private:
 	void RecordSample();
+	void SendSampleToNetwork(const FString& Sample);
 	void FlushPendingRows();
 	FVector ResolveObjectiveLocation(bool& bOutHasObjective) const;
 	double ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn);

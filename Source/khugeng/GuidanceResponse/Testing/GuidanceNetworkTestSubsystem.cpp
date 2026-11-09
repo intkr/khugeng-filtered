@@ -2,6 +2,7 @@
 
 #include "Engine/World.h"
 
+#include "Guidance/GuidanceSubsystem.h"
 #if PLATFORM_WINDOWS && WITH_EDITOR
 #include "GuidanceResponseDebugDisplay.h"
 
@@ -23,7 +24,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogGuidanceNetworkTest, Log, All);
 
 namespace
 {
-	constexpr double SampleInterval = 1.0;
+	constexpr double SampleInterval2 = 1.0;
 	constexpr double StartupTimeout = 15.0;
 	constexpr int32 HttpTimeoutMs = 2000;
 	constexpr int32 MaxResponseBytes = 64 * 1024;
@@ -146,9 +147,11 @@ void UGuidanceNetworkTestSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 #if PLATFORM_WINDOWS && WITH_EDITOR
 	if (InWorld.GetNetMode() == NM_DedicatedServer || ActiveHarness.IsValid())
 	{
+		UE_LOG(LogTemp, Log, TEXT("fuck"));
 		return;
 	}
 
+	StartServer();
 	FParse::Value(FCommandLine::Get(), TEXT("GuidanceTestPort="), Port);
 	if (Port < 1 || Port > 65535)
 	{
@@ -241,6 +244,8 @@ void UGuidanceNetworkTestSubsystem::CheckServer(double Now)
 
 bool UGuidanceNetworkTestSubsystem::StartServer()
 {
+	UE_LOG(LogGuidanceNetworkTest, Log, TEXT("Attempting server boot"));
+
 	const FString ServerDirectory = FPaths::ConvertRelativePathToFull(
 		FPaths::Combine(FPaths::ProjectDir(), TEXT("Python/model_server")));
 	FString PythonExecutable;
@@ -319,6 +324,12 @@ void UGuidanceNetworkTestSubsystem::HandleReply(FGuidanceTelemetryReply Reply, d
 		return;
 	}
 
+	UGuidanceSubsystem* GuidanceSubsystem = GetWorld()->GetSubsystem<UGuidanceSubsystem>();
+	if (GuidanceSubsystem)
+	{
+		GuidanceSubsystem->HandleTickResponse(Result);
+	}
+
 	const FString Snapshot = FGuidanceResponseDebugDisplay::FormatSnapshot(Result);
 	FGuidanceResponseDebugDisplay::Show(Snapshot);
 	UE_LOG(LogGuidanceNetworkTest, Display, TEXT("%s"), *Snapshot.Replace(TEXT("\n"), TEXT(" | ")));
@@ -349,11 +360,37 @@ void UGuidanceNetworkTestSubsystem::SendSample(double Now)
 	{
 		DuplicateBody = Body;
 	}
-	NextAction = Now + SampleInterval;
+	NextAction = Now + SampleInterval2;
 	PendingRequest = Async(EAsyncExecution::ThreadPool,
 		[TestPort = Port, Id = SessionId, Sequence, Body = MoveTemp(Body)]() mutable
 		{
 			return SendLoopbackRequest(TestPort, TEXT("/v1/telemetry"), MoveTemp(Body), MoveTemp(Id), Sequence);
 		});
 }
+
+
+void UGuidanceNetworkTestSubsystem::SendSample(const FString& Sample)
+{
+	const int64 Sequence = bDuplicatePending ? NextSequence - 1 : NextSequence++;
+	// quick fix because slop
+	FString Prefix = FString::Printf(
+		TEXT("{\"session_id\":\"%s\",\"sequence\":%lld,"),
+		*SessionId, static_cast<long long>(Sequence)
+	);
+
+	FString Body = Prefix + Sample;
+	if (!bDuplicateAttempted)
+	{
+		DuplicateBody = Sample;
+	}
+
+	const double Now = FPlatformTime::Seconds();
+	NextAction = Now + SampleInterval2;
+	PendingRequest = Async(EAsyncExecution::ThreadPool,
+		[TestPort = Port, Id = SessionId, Sequence, Body = MoveTemp(Body)]() mutable
+		{
+			return SendLoopbackRequest(TestPort, TEXT("/v1/telemetry"), MoveTemp(Body), MoveTemp(Id), Sequence);
+		});
+}
+
 #endif

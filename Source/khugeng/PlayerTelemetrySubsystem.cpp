@@ -12,6 +12,7 @@
 #include "Misc/Paths.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
+#include "GuidanceResponse/Testing/GuidanceNetworkTestSubsystem.h"
 
 namespace PlayerTelemetry
 {
@@ -206,24 +207,45 @@ void UPlayerTelemetrySubsystem::RecordSample()
 		: PlayerController->GetControlRotation();
 	const double ElapsedSeconds = FPlatformTime::Seconds() - SessionStartSeconds;
 
-	PendingRows += FString::Printf(
-		TEXT("%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%s,%s,%s,%s,%.3f\n"),
-		*FDateTime::UtcNow().ToIso8601(),
-		ElapsedSeconds,
+	FVector Velocity = PlayerPawn->GetVelocity();
+
+	FString Sample = FString::Printf(
+		TEXT("\"timestamp\":%.6f,")
+		TEXT("\"position\":{\"x\":%.6f,\"y\":%.6f,\"z\":%.6f},")
+		TEXT("\"velocity_cm_s\":{\"x\":%.6f,\"y\":%.6f,\"z\":%.6f},")
+		TEXT("\"camera_yaw\":%.6f,\"camera_pitch\":%.6f,")
+		TEXT("\"region_id\":\"NetworkTestRegion\",\"poi_nav_distance_cm\":{\"NetworkTestGoal\":%.6f}}"),
+		GetWorld()->GetTimeSeconds(),
 		PlayerLocation.X,
 		PlayerLocation.Y,
 		PlayerLocation.Z,
-		ObjectiveDistance,
-		NavigationDistance,
-		CameraRotation.Pitch,
+		Velocity.X,
+		Velocity.Y,
+		Velocity.Z,
 		CameraRotation.Yaw,
-		CameraRotation.Roll,
-		*EscapeCsv(CurrentQuestName),
-		*EscapeCsv(CurrentObjectiveId),
-		*EscapeCsv(CurrentObjectiveName),
-		bCurrentQuestCompleted ? TEXT("true") : TEXT("false"),
-		TotalDistanceCentimeters);
+		CameraRotation.Pitch,
+		ObjectiveDistance
+	);
 
+	PendingRows += Sample;
+	SendSampleToNetwork(Sample);
+}
+
+void UPlayerTelemetrySubsystem::SendSampleToNetwork(const FString& Sample)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	UGuidanceNetworkTestSubsystem* Subsystem = World->GetSubsystem<UGuidanceNetworkTestSubsystem>();
+	if (!Subsystem)
+	{
+		return;
+	}
+
+	Subsystem->SendSample(Sample);
 }
 
 double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn)
