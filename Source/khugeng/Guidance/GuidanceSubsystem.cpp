@@ -3,6 +3,22 @@
 
 #include "Guidance/GuidanceSubsystem.h"
 
+#include "NavigationSystem.h"
+#include "AIController.h"
+
+#include "GameFramework/Character.h"
+#include "Components/SplineComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SphereComponent.h"
+
+#include "GuidanceUtils.h"
+#include "StreetlightGuidance.h"
+#include "StreetlightGraph.h"
+#include "LinearMovementGuidance.h"
+
+#include "QuestActor.h"
+#include "QuestObjectiveActor.h"
+
 DEFINE_LOG_CATEGORY(LogGuidance);
 
 UGuidanceSubsystem::UGuidanceSubsystem()
@@ -20,10 +36,23 @@ void UGuidanceSubsystem::LoadStreetlightSpawnpoints(const TArray<USplineComponen
     StreetlightGraph->ExtractSpawnpointLocations(Splines, Locations);
 }
 
-void UGuidanceSubsystem::LoadBirdGuidanceClasses(const TArray<TSubclassOf<ALinearMovementGuidance>>& BirdTypes)
+void UGuidanceSubsystem::LoadGuidanceClasses(const TArray<TSubclassOf<ALinearMovementGuidance>>& BirdTypes, const TArray<TSubclassOf<ACharacter>>& NPCTypes)
 {
     BirdClasses.Append(BirdTypes);
     UE_LOG(LogGuidance, Log, TEXT("Assigned %d class types for birds."), BirdClasses.Num());
+
+    NPCClasses.Append(NPCTypes);
+    UE_LOG(LogGuidance, Log, TEXT("Assigned %d class types for NPCs."), NPCClasses.Num());
+}
+
+void UGuidanceSubsystem::ConnectToQuestActor(AQuestActor* Actor)
+{
+    if (!Actor)
+    {
+        return;
+    }
+
+    QuestActor = Actor;
 }
 
 void UGuidanceSubsystem::ProvideGuidance(FVector Location, FVector Destination)
@@ -41,17 +70,21 @@ void UGuidanceSubsystem::ProvideBirdGuidance(FVector Location, FVector Destinati
     
     const auto& Class = BirdClasses[FMath::RandRange(0, BirdClasses.Num() - 1)];
 
-    FVector Direction = Destination - Location;
-    Direction.Z = 0.0;
-    FRotator Rotation = Direction.GetSafeNormal().Rotation();
+    FVector Offset = Destination - Location;
+    Offset.Z = 0.0;
 
-    FVector SpawnLocation = Location;
+    double Distance = Offset.Length();
+    FVector Direction = Offset.GetSafeNormal(1e-8, FVector::ForwardVector);
+
+    FVector SpawnLocation = GetSpawnCandidate(Location, Direction);
     SpawnLocation.Z = FMath::RandRange(Parameters.HeightRange.X, Parameters.HeightRange.Y);
+
     FActorSpawnParameters SpawnParameters;
+    FRotator Rotation = Direction.Rotation();
     ALinearMovementGuidance* Bird = GetWorld()->SpawnActor<ALinearMovementGuidance>(Class, SpawnLocation, Rotation, SpawnParameters);
 
     float MinimumBirdLifeTime = 1.0f;
-    float BirdLifetime = FMath::Max((float)(Direction.Length() / Parameters.Speed), MinimumBirdLifeTime);
+    float BirdLifetime = FMath::Max((float)(Distance / Parameters.Speed), MinimumBirdLifeTime);
     Bird->InitializeGuide(BirdLifetime, Parameters);
 }
 
@@ -65,6 +98,72 @@ void UGuidanceSubsystem::ProvideLightGuidance(FVector Location, FVector Destinat
 
     TArray<FVector> Candidates = StreetlightGraph->GetSpawnpointCandidates(Location, Destination);
     SpawnStreetlights(Candidates, Offset);
+}
+
+void UGuidanceSubsystem::ProvideNPCGuidance(FVector Location, FVector Destination, double DestinationRadius)
+{
+    UWorld* World = GetWorld();
+
+    if (!World || NPCClasses.IsEmpty())
+    {
+        return;
+    }
+
+    TSubclassOf<ACharacter> NPC = NPCClasses[FMath::RandRange(0, NPCClasses.Num() - 1)];
+    FVector Forward = (Destination - Location).GetSafeNormal2D(1e-8, FVector::ForwardVector);
+    FVector Candidate = GetSpawnCandidate(Location, Forward);
+
+    Candidate = ProjectToNavMesh(Candidate, SearchDistance);
+    // some offset to reduce chance of collision
+    Candidate += GetHalfHeight(NPC);
+    
+    FActorSpawnParameters Params;
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+    const FRotator Rotation = Forward.Rotation();
+    ACharacter* Actor = World->SpawnActor<ACharacter>(NPC, Candidate, Rotation, Params);
+
+    if (!Actor)
+    {
+        UE_LOG(LogGuidance, Log, TEXT("Actor failed to spawn."));
+        return;
+    }
+
+    Destination = ProjectToNavMesh(Destination, DestinationRadius);
+    OrderActorToMove(Actor, Destination, DestinationRadius);
+}
+
+bool UGuidanceSubsystem::IsObjectiveWithinProximity(FVector Location, float ObjectiveRadiusMultiplier) const
+{
+    if (!QuestActor)
+    {
+        return false;
+    }
+
+    FVector Destination = GetObjectiveLocation();
+    float ProximityRadius = GetObjectiveRadius();
+    return FVector::Distance(Location, Destination) <= ProximityRadius * ObjectiveRadiusMultiplier;
+}
+
+FVector UGuidanceSubsystem::GetObjectiveLocation() const
+{
+    if (!QuestActor)
+    {
+        return FVector();
+    }
+
+    AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
+    return Objective->GetActorLocation();
+}
+
+float UGuidanceSubsystem::GetObjectiveRadius() const
+{
+    if (!QuestActor)
+    {
+        return 0.0f;
+    }
+
+    AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
+    return Objective->CompletionSphere->GetScaledSphereRadius();
 }
 
 void UGuidanceSubsystem::SpawnStreetlights(TArray<FVector>& SpawnLocations, FVector Offset) const
@@ -84,4 +183,63 @@ void UGuidanceSubsystem::SpawnStreetlights(TArray<FVector>& SpawnLocations, FVec
             Streetlight->InitializeLight(LightLifetime, LightAnimationDelay * (float)Index);
         }
     }
+}
+
+FVector UGuidanceSubsystem::GetSpawnCandidate(FVector Location, FVector Forward) const
+{
+    FVector SearchCenter = Location - Forward * SearchDistance;
+
+    const double Angle = FMath::FRand() * 2.0 * PI;
+    const double OffsetDistance = FMath::FRand() * SearchDistance;
+    FVector SearchOffset = FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0) * OffsetDistance;
+    return SearchCenter + SearchOffset;
+}
+
+FVector UGuidanceSubsystem::ProjectToNavMesh(FVector Location, double Radius) const
+{
+    UWorld* World = GetWorld();
+    UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World);
+    if (!NavSys)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("No navigation system found."));
+        return Location;
+    }
+
+    ANavigationData* NavData = NavSys->GetDefaultNavDataInstance(FNavigationSystem::DontCreate);
+    if (!NavData)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("No NavData found."));
+        return Location;
+    }
+
+    FNavLocation NavLocation;
+    FVector Extent(Radius, Radius, 500.0); // Z is a fixed value to prevent spawning below ground or above buildings
+    bool bFound = false;
+    bFound = NavSys->ProjectPointToNavigation(Location, NavLocation, Extent, NavData, nullptr);
+
+    if (!bFound)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("No valid position found."));
+        return Location;
+    }
+
+    return NavLocation.Location;
+}
+
+FVector UGuidanceSubsystem::GetHalfHeight(TSubclassOf<ACharacter> Character) const
+{
+    float HalfHeight = Character->GetDefaultObject<ACharacter>()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    return FVector(0.0f, 0.0f, HalfHeight);
+}
+
+void UGuidanceSubsystem::OrderActorToMove(ACharacter* Actor, FVector Destination, double Radius)
+{
+    AAIController* Controller = Cast<AAIController>(Actor->GetController());
+    if (!Controller)
+    {
+        UE_LOG(LogGuidance, Log, TEXT("Unable to find controller"));
+        return;
+    }
+
+    Controller->MoveToLocation(Destination, Radius);
 }

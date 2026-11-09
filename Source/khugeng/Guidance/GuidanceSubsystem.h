@@ -4,14 +4,17 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
-#include "Components/SplineComponent.h"
-
-#include "GuidanceUtils.h"
-#include "StreetlightGuidance.h"
-#include "StreetlightGraph.h"
-#include "LinearMovementGuidance.h"
 
 #include "GuidanceSubsystem.generated.h"
+
+class ACharacter;
+class USplineComponent;
+class USphereComponent;
+class UStreetlightGraph;
+class AStreetlightGuidance;
+class ALinearMovementGuidance;
+class AQuestActor;
+class AQuestObjectiveActor;
 
 UCLASS()
 class KHUGENG_API UGuidanceSubsystem : public UWorldSubsystem
@@ -25,8 +28,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Load Spawnpoints for Streetlight Guidance"))
 	void LoadStreetlightSpawnpoints(const TArray<USplineComponent*>& Splines, const TArray<FVector>& Locations);
-	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Load Bird Guidance"))
-	void LoadBirdGuidanceClasses(const TArray<TSubclassOf<ALinearMovementGuidance>>& BirdTypes);
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Load Guidance Classes"))
+	void LoadGuidanceClasses(const TArray<TSubclassOf<ALinearMovementGuidance>>& BirdTypes, const TArray<TSubclassOf<ACharacter>>& NPCTypes);
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Connect To Quest Actor"))
+	void ConnectToQuestActor(AQuestActor* Actor);
 
 	// Spawns a guidance Actor.
 	// An optional parameter to specify a desired type of guidance may be added in the future
@@ -39,8 +44,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Provide Environmental Guidance (Streetlights)"))
 	void ProvideLightGuidance(FVector Location, FVector Destination, FVector Offset = FVector(0.0, 0.0, 359.0));
 
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Provide Environmental Guidance (NPC)"))
+	void ProvideNPCGuidance(FVector Location, FVector Destination, double DestinationRadius);
+
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Get Current Objective Location"))
+	FVector GetObjectiveLocation() const;
+
 private:
+	bool IsObjectiveWithinProximity(FVector Location, float ObjectiveRadiusMultiplier = 2.0f) const;
+	float GetObjectiveRadius() const;
+
 	void SpawnStreetlights(TArray<FVector>& SpawnLocations, FVector Offset) const;
+
+	FVector GetSpawnCandidate(FVector Location, FVector Forward) const;
+	FVector ProjectToNavMesh(FVector Location, double Radius) const;
+	FVector GetHalfHeight(TSubclassOf<ACharacter> Character) const;
+	void OrderActorToMove(ACharacter* Actor, FVector Destination, double Radius);
 
 	UPROPERTY()
 	TObjectPtr<UStreetlightGraph> StreetlightGraph;
@@ -48,8 +67,17 @@ private:
 	UPROPERTY()
 	TArray<TSubclassOf<ALinearMovementGuidance>> BirdClasses;
 
+	UPROPERTY()
+	TArray<TSubclassOf<ACharacter>> NPCClasses;
+
+	UPROPERTY()
+	TObjectPtr<AQuestActor> QuestActor;
+
 	// arbitrary light parameters
 	const int32 MaxLightsPerRequest = 5;
 	const float LightLifetime = 10.0f;
 	const float LightAnimationDelay = 1.0f;
+	
+	// npc parameters
+	const double SearchDistance = 1200.0;
 };
