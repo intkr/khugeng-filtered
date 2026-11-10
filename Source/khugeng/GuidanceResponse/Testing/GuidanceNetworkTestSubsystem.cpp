@@ -327,7 +327,7 @@ void UGuidanceNetworkTestSubsystem::HandleReply(FGuidanceTelemetryReply Reply, d
 	UGuidanceSubsystem* GuidanceSubsystem = GetWorld()->GetSubsystem<UGuidanceSubsystem>();
 	if (GuidanceSubsystem)
 	{
-		GuidanceSubsystem->HandleTickResponse(Result);
+		GuidanceSubsystem->HandleGuideResponse(Result);
 	}
 
 	const FString Snapshot = FGuidanceResponseDebugDisplay::FormatSnapshot(Result);

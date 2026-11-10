@@ -10,6 +10,7 @@
 #include "Components/SplineComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
+#include "GuidanceResponse/GuidanceTelemetryTypes.h"
 
 #include "GuidanceUtils.h"
 #include "StreetlightGuidance.h"
@@ -242,4 +243,51 @@ void UGuidanceSubsystem::OrderActorToMove(ACharacter* Actor, FVector Destination
     }
 
     Controller->MoveToLocation(Destination, Radius);
+}
+
+FVector UGuidanceSubsystem::GetPlayerLocation() const
+{
+    const APlayerController* Controller = GetWorld()->GetFirstPlayerController();
+    const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
+    if (!Pawn)
+    {
+        UE_LOG(LogGuidance, Warning, TEXT("Player pawn not found"));
+        return FVector();
+    }
+    
+    return Pawn->GetActorLocation();
+}
+
+void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Response)
+{
+    if (!CanHandleResponse(Response))
+    {
+        return;
+    }
+
+    // temporarily fixed to npc
+    ProvideNPCGuidance(GetPlayerLocation(), GetObjectiveLocation(), GetObjectiveRadius());
+    UpdateLastGuideTime();
+}
+
+bool UGuidanceSubsystem::CanHandleResponse(const FGuidanceTickResponse& Response)
+{
+    //if (!Response.Lostness.bIsLost)
+    if (Response.Lostness.LostScore < 0.6)
+    {
+        return false;
+    }
+
+    double Time = GetWorld()->GetTimeSeconds();
+    if (Time - LastGuideTime < MinimumGuideInterval)
+    {
+        return false;
+    }
+
+    return true;
+}
+
+void UGuidanceSubsystem::UpdateLastGuideTime()
+{
+    LastGuideTime = GetWorld()->GetTimeSeconds();
 }
