@@ -209,6 +209,25 @@ void UPlayerTelemetrySubsystem::RecordSample()
 
 	FVector Velocity = PlayerPawn->GetVelocity();
 
+	PendingRows += FString::Printf(
+		TEXT("%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%s,%s,%s,%s,%.3f\n"),
+		*FDateTime::UtcNow().ToIso8601(),
+		ElapsedSeconds,
+		PlayerLocation.X,
+		PlayerLocation.Y,
+		PlayerLocation.Z,
+		ObjectiveDistance,
+		NavigationDistance,
+		CameraRotation.Pitch,
+		CameraRotation.Yaw,
+		CameraRotation.Roll,
+		*EscapeCsv(CurrentQuestName),
+		*EscapeCsv(CurrentObjectiveId),
+		*EscapeCsv(CurrentObjectiveName),
+		bCurrentQuestCompleted ? TEXT("true") : TEXT("false"),
+		TotalDistanceCentimeters);
+
+	// TODO: replace "NetworkTestGoal" with the actual objective ID
 	FString Sample = FString::Printf(
 		TEXT("\"timestamp\":%.6f,")
 		TEXT("\"position\":{\"x\":%.6f,\"y\":%.6f,\"z\":%.6f},")
@@ -227,7 +246,7 @@ void UPlayerTelemetrySubsystem::RecordSample()
 		ObjectiveDistance
 	);
 
-	PendingRows += Sample;
+	//PendingRows += Sample;
 	SendSampleToNetwork(Sample);
 }
 
