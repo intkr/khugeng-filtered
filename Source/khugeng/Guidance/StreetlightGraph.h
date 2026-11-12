@@ -4,12 +4,13 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
-#include "Components/SplineComponent.h"
 
-#include "KD2Tree.h"
 #include "GuidanceUtils.h"
 
 #include "StreetlightGraph.generated.h"
+
+class USplineComponent;
+class UKD2Tree;
 
 USTRUCT()
 struct FAdjacencyArray
@@ -43,7 +44,7 @@ public:
 	void Empty();
 	void ExtractSpawnpointLocations(const TArray<USplineComponent*>& Splines, const TArray<FVector>& Spawnpoints);
 	TArray<FVector> GetSpawnpointCandidates(FVector Start, FVector End);
-	bool IsEmpty() const { return Locations->Num() == 0; }
+	bool IsEmpty() const;
 
 private:
 	TArray<int32> FindAdjacentLocationsFromSpline(const USplineComponent* Spline);

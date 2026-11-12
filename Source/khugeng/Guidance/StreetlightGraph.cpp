@@ -3,6 +3,9 @@
 
 #include "Guidance/StreetlightGraph.h"
 
+#include "Components/SplineComponent.h"
+#include "KD2Tree.h"
+
 UStreetlightGraph::UStreetlightGraph()
 {
     Locations = CreateDefaultSubobject<UKD2Tree>(TEXT("Locations"));
@@ -11,6 +14,11 @@ UStreetlightGraph::UStreetlightGraph()
 void UStreetlightGraph::Empty()
 {
     AdjacencyMatrix.Empty();
+}
+
+bool UStreetlightGraph::IsEmpty() const
+{
+    return Locations->Num() == 0;
 }
 
 void UStreetlightGraph::ExtractSpawnpointLocations(const TArray<USplineComponent*>& Splines, const TArray<FVector>& Spawnpoints)
