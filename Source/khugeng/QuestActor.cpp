@@ -2,15 +2,17 @@
 
 #include "QuestActor.h"
 
-#include "PlayerTelemetrySubsystem.h"
 #include "QuestObjectiveActor.h"
-#include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "QuestDirectionLibrary.h"
 #include "QuestCompassWidget.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "QuestJournalSubsystem.h"
+#include "QuestGiverActor.h"
+#include "EngineUtils.h"
 
 AQuestActor::AQuestActor()
 {
@@ -31,7 +33,14 @@ void AQuestActor::BeginPlay()
 		Objective->SetObjectiveActive(false);
 	}
 
-	if (bAutoStart)
+	// An NPC-owned quest must wait for explicit acceptance, including old placed
+	// instances that serialized bAutoStart=true before the NPC workflow existed.
+	bool bOfferedByNPC = false;
+	for (TActorIterator<AQuestGiverActor> It(GetWorld()); It; ++It)
+	{
+		if (It->QuestToOffer == this) { bOfferedByNPC = true; break; }
+	}
+	if (bAutoStart && !bOfferedByNPC)
 	{
 		StartQuest();
 	}
@@ -39,6 +48,11 @@ void AQuestActor::BeginPlay()
 
 void AQuestActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (EndPlayReason == EEndPlayReason::Destroyed)
+	{
+		if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+			Journal->NotifyQuestRemoved(this);
+	}
 	GetWorldTimerManager().ClearTimer(DirectionRetryTimer);
 	if (CompassWidget)
 	{
@@ -54,18 +68,22 @@ void AQuestActor::StartQuest()
 	{
 		return;
 	}
+	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+	{
+		FText Reason;
+		if (!Journal->CanStartQuest(this, Reason))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Cannot start quest '%s': %s"), *GetStableQuestId(), *Reason.ToString());
+			return;
+		}
+	}
 
 	BuildObjectiveSequence();
 	bQuestActive = true;
 	CurrentObjectiveIndex = 0;
 
-	if (UGameInstance* GameInstance = GetGameInstance())
-	{
-		if (UPlayerTelemetrySubsystem* Telemetry = GameInstance->GetSubsystem<UPlayerTelemetrySubsystem>())
-		{
-			Telemetry->SetCurrentQuest(GetTelemetryQuestName(), false);
-		}
-	}
+	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+		Journal->NotifyQuestStarted(this);
 
 	OnQuestStarted.Broadcast();
 
@@ -96,25 +114,29 @@ void AQuestActor::CompleteQuest()
 	bQuestCompleted = true;
 	CurrentObjectiveIndex = INDEX_NONE;
 
-	if (UGameInstance* GameInstance = GetGameInstance())
-	{
-		if (UPlayerTelemetrySubsystem* Telemetry = GameInstance->GetSubsystem<UPlayerTelemetrySubsystem>())
-		{
-			Telemetry->SetCurrentQuest(GetTelemetryQuestName(), true);
-			Telemetry->ClearObjective();
-		}
-	}
+	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+		Journal->NotifyQuestCompleted(this);
 
 	OnQuestCompleted.Broadcast();
 }
 
 void AQuestActor::ResetQuest()
 {
-	for (AQuestObjectiveActor* Objective : Objectives)
+	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+		Journal->NotifyQuestRemoved(this);
+	for (AQuestObjectiveActor* Objective : SelectedObjectives)
 	{
 		if (IsValid(Objective))
 		{
-			Objective->ResetObjective();
+			bool bInUseByAnotherQuest = false;
+			if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+			{
+				for (AQuestActor* Other : Journal->GetActiveQuests())
+				{
+					if (Other != this && Other->SelectedObjectives.Contains(Objective)) { bInUseByAnotherQuest = true; break; }
+				}
+			}
+			if (!bInUseByAnotherQuest) Objective->ResetObjective();
 		}
 	}
 
@@ -124,15 +146,6 @@ void AQuestActor::ResetQuest()
 	bQuestCompleted = false;
 	CurrentObjectiveIndex = INDEX_NONE;
 	SelectedObjectives.Reset();
-
-	if (UGameInstance* GameInstance = GetGameInstance())
-	{
-		if (UPlayerTelemetrySubsystem* Telemetry = GameInstance->GetSubsystem<UPlayerTelemetrySubsystem>())
-		{
-			Telemetry->ClearObjective();
-			Telemetry->ClearCurrentQuest();
-		}
-	}
 }
 
 AQuestObjectiveActor* AQuestActor::GetCurrentObjective() const
@@ -147,6 +160,8 @@ void AQuestActor::HandleObjectiveCompleted(AQuestObjectiveActor* CompletedObject
 		return;
 	}
 
+	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+		Journal->RecordEvent(TEXT("objective_completed"), this);
 	++CurrentObjectiveIndex;
 	if (!SelectedObjectives.IsValidIndex(CurrentObjectiveIndex))
 	{
@@ -214,14 +229,8 @@ void AQuestActor::ActivateCurrentObjective()
 		return;
 	}
 
-	if (UGameInstance* GameInstance = GetGameInstance())
-	{
-		if (UPlayerTelemetrySubsystem* Telemetry = GameInstance->GetSubsystem<UPlayerTelemetrySubsystem>())
-		{
-			Telemetry->SetObjectiveActor(CurrentObjective);
-			Telemetry->SetCurrentObjective(CurrentObjective->ObjectiveId.ToString(), CurrentObjective->ObjectiveName.ToString());
-		}
-	}
+	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+		Journal->NotifyObjectiveChanged(this);
 
 	const bool bDirectionReady = CaptureObjectiveDirection();
 
@@ -287,6 +296,7 @@ void AQuestActor::RetryObjectiveDirection()
 
 void AQuestActor::EnsureCompass()
 {
+	if (!bIsTracked) return;
 	APlayerController* Player = UGameplayStatics::GetPlayerController(this, 0);
 	if (bShowCompass && !CompassWidget && Player && Player->IsLocalController() && Player->GetLocalPlayer())
 	{
@@ -297,6 +307,22 @@ void AQuestActor::EnsureCompass()
 			CompassWidget->AddToPlayerScreen(10);
 		}
 	}
+}
+
+void AQuestActor::SetTrackingActive(bool bTracked)
+{
+	bIsTracked = bTracked;
+	if (!bTracked && CompassWidget)
+	{
+		CompassWidget->RemoveFromParent();
+		CompassWidget = nullptr;
+	}
+	else if (bTracked) EnsureCompass();
+}
+
+FString AQuestActor::GetStableQuestId() const
+{
+	return QuestId.IsNone() ? GetName() : QuestId.ToString();
 }
 
 FText AQuestActor::GetPlayerFacingDirection() const

@@ -10,6 +10,13 @@
 class AQuestObjectiveActor;
 class UQuestCompassWidget;
 
+UENUM(BlueprintType)
+enum class EQuestType : uint8
+{
+	Main UMETA(DisplayName="Main quest"),
+	Side UMETA(DisplayName="Side quest")
+};
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FQuestSimpleSignature);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FQuestObjectiveChangedSignature, AQuestObjectiveActor*, Objective);
 
@@ -28,6 +35,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest")
 	FText QuestName;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest")
+	EQuestType QuestType = EQuestType::Main;
+
 	/** Assign level instances here. Used as the candidate pool when random selection is enabled. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Quest")
 	TArray<TObjectPtr<AQuestObjectiveActor>> Objectives;
@@ -45,7 +55,10 @@ public:
 	TArray<TObjectPtr<AQuestObjectiveActor>> SelectedObjectives;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest")
-	bool bAutoStart = true;
+	bool bAutoStart = false;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Quest|Progress")
+	bool bIsTracked = false;
 
 	UPROPERTY(BlueprintReadOnly, Category="Quest")
 	bool bQuestActive = false;
@@ -99,6 +112,10 @@ public:
 	UFUNCTION(BlueprintPure, Category="Quest")
 	AQuestObjectiveActor* GetCurrentObjective() const;
 
+	void SetTrackingActive(bool bTracked);
+	FString GetTelemetryQuestName() const;
+	FString GetStableQuestId() const;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -115,5 +132,4 @@ private:
 	TObjectPtr<UQuestCompassWidget> CompassWidget;
 	void BuildObjectiveSequence();
 	void ActivateCurrentObjective();
-	FString GetTelemetryQuestName() const;
 };

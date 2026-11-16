@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "LinearMovementGuidance.h"
 
 #include "GuidanceSubsystem.generated.h"
 
@@ -15,6 +16,8 @@ class AStreetlightGuidance;
 class ALinearMovementGuidance;
 class AQuestActor;
 class AQuestObjectiveActor;
+
+struct FGuidanceTickResponse;
 
 UCLASS()
 class KHUGENG_API UGuidanceSubsystem : public UWorldSubsystem
@@ -50,6 +53,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Get Current Objective Location"))
 	FVector GetObjectiveLocation() const;
 
+	void HandleGuideResponse(const FGuidanceTickResponse& Response);
+
 private:
 	bool IsObjectiveWithinProximity(FVector Location, float ObjectiveRadiusMultiplier = 2.0f) const;
 	float GetObjectiveRadius() const;
@@ -60,6 +65,10 @@ private:
 	FVector ProjectToNavMesh(FVector Location, double Radius) const;
 	FVector GetHalfHeight(TSubclassOf<ACharacter> Character) const;
 	void OrderActorToMove(ACharacter* Actor, FVector Destination, double Radius);
+
+	bool CanHandleResponse(const FGuidanceTickResponse& Response);
+	FVector GetPlayerLocation() const;
+	void UpdateLastGuideTime();
 
 	UPROPERTY()
 	TObjectPtr<UStreetlightGraph> StreetlightGraph;
@@ -80,4 +89,8 @@ private:
 	
 	// npc parameters
 	const double SearchDistance = 1200.0;
+
+	// Preserve the response throttle used before the master merge.
+	const double MinimumGuideInterval = 10.0;
+	double LastGuideTime = 0.0;
 };

@@ -7,9 +7,12 @@
 #include "AIController.h"
 
 #include "GameFramework/Character.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/World.h"
 #include "Components/SplineComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
+#include "GuidanceResponse/GuidanceTelemetryTypes.h"
 
 #include "GuidanceUtils.h"
 #include "StreetlightGuidance.h"
@@ -47,11 +50,7 @@ void UGuidanceSubsystem::LoadGuidanceClasses(const TArray<TSubclassOf<ALinearMov
 
 void UGuidanceSubsystem::ConnectToQuestActor(AQuestActor* Actor)
 {
-    if (!Actor)
-    {
-        return;
-    }
-
+    // Null explicitly disconnects guidance during free exploration.
     QuestActor = Actor;
 }
 
@@ -134,7 +133,7 @@ void UGuidanceSubsystem::ProvideNPCGuidance(FVector Location, FVector Destinatio
 
 bool UGuidanceSubsystem::IsObjectiveWithinProximity(FVector Location, float ObjectiveRadiusMultiplier) const
 {
-    if (!QuestActor)
+    if (!IsValid(QuestActor) || !IsValid(QuestActor->GetCurrentObjective()))
     {
         return false;
     }
@@ -146,24 +145,24 @@ bool UGuidanceSubsystem::IsObjectiveWithinProximity(FVector Location, float Obje
 
 FVector UGuidanceSubsystem::GetObjectiveLocation() const
 {
-    if (!QuestActor)
+    if (!IsValid(QuestActor))
     {
         return FVector();
     }
 
     AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
-    return Objective->GetActorLocation();
+    return IsValid(Objective) ? Objective->GetActorLocation() : FVector::ZeroVector;
 }
 
 float UGuidanceSubsystem::GetObjectiveRadius() const
 {
-    if (!QuestActor)
+    if (!IsValid(QuestActor))
     {
         return 0.0f;
     }
 
     AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
-    return Objective->CompletionSphere->GetScaledSphereRadius();
+    return IsValid(Objective) && Objective->CompletionSphere ? Objective->CompletionSphere->GetScaledSphereRadius() : 0.0f;
 }
 
 void UGuidanceSubsystem::SpawnStreetlights(TArray<FVector>& SpawnLocations, FVector Offset) const
@@ -242,4 +241,47 @@ void UGuidanceSubsystem::OrderActorToMove(ACharacter* Actor, FVector Destination
     }
 
     Controller->MoveToLocation(Destination, Radius);
+}
+
+FVector UGuidanceSubsystem::GetPlayerLocation() const
+{
+    const UWorld* World = GetWorld();
+    const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+    const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
+    return IsValid(Pawn) ? Pawn->GetActorLocation() : FVector::ZeroVector;
+}
+
+void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Response)
+{
+    if (!CanHandleResponse(Response))
+    {
+        return;
+    }
+
+    // Restore the existing network response -> NPC guidance integration.
+    ProvideNPCGuidance(GetPlayerLocation(), GetObjectiveLocation(), GetObjectiveRadius());
+    UpdateLastGuideTime();
+}
+
+bool UGuidanceSubsystem::CanHandleResponse(const FGuidanceTickResponse& Response)
+{
+    const UWorld* World = GetWorld();
+    const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+    const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
+    // During free exploration or after completion there is no destination to guide toward.
+    if (!World || !IsValid(Pawn) || !IsValid(QuestActor) || !QuestActor->bQuestActive
+        || !IsValid(QuestActor->GetCurrentObjective()))
+    {
+        return false;
+    }
+    if (Response.Lostness.LostScore < 0.6)
+    {
+        return false;
+    }
+    return World->GetTimeSeconds() - LastGuideTime >= MinimumGuideInterval;
+}
+
+void UGuidanceSubsystem::UpdateLastGuideTime()
+{
+    LastGuideTime = GetWorld()->GetTimeSeconds();
 }

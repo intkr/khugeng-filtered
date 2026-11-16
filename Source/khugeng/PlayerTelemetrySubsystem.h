@@ -75,6 +75,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Telemetry|Quest")
 	void ClearCurrentQuest();
 
+	/** Companion event CSV uses the same session clock; the existing 15-column sample CSV is unchanged. */
+	void RecordQuestEvent(const FString& EventName, const FString& QuestId,
+		const FString& QuestType, const FString& ObjectiveId, const FString& NPCId,
+		const FString& TrackedQuestId, const FString& ActiveQuestIds, const FString& ActivityContext);
+
 private:
 	void RecordSample();
 	void SendSampleToNetwork(const FString& Sample);
@@ -99,6 +104,8 @@ private:
 	bool bCurrentQuestCompleted = false;
 	FString CsvFilePath;
 	FString PendingRows;
+	FString QuestEventsFilePath;
+	FString PendingQuestEventRows;
 	double CachedNavigationDistanceCm = -1.0;
 	double LastNavigationQuerySeconds = 0.0;
 	bool bNavigationQueryValid = false;

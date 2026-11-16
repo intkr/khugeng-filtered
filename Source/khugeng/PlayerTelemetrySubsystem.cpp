@@ -103,6 +103,14 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 		return false;
 	}
 
+	QuestEventsFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("quest_events_%s.csv"), *Timestamp));
+	const FString EventHeader = TEXT("timestamp_utc,session_elapsed_seconds,event,quest_id,quest_type,objective_id,npc_id,tracked_quest_id,active_quest_ids,activity_context,player_x_cm,player_y_cm,player_z_cm\n");
+	if (!FFileHelper::SaveStringToFile(EventHeader, *QuestEventsFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	{
+		UE_LOG(LogTemp, Error, TEXT("Telemetry: cannot create quest event CSV: %s"), *QuestEventsFilePath);
+		QuestEventsFilePath.Reset();
+	}
+	PendingQuestEventRows.Reset();
 	bSessionActive = true;
 	SampleAccumulator = 0.0f;
 	SessionStartSeconds = FPlatformTime::Seconds();
@@ -250,6 +258,21 @@ void UPlayerTelemetrySubsystem::RecordSample()
 	SendSampleToNetwork(Sample);
 }
 
+void UPlayerTelemetrySubsystem::RecordQuestEvent(const FString& EventName, const FString& QuestId,
+	const FString& QuestType, const FString& ObjectiveId, const FString& NPCId,
+	const FString& TrackedQuestId, const FString& ActiveQuestIds, const FString& ActivityContext)
+{
+	APawn* Player = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
+	if (!bSessionActive && (!bAutoStart || !Player || !StartTelemetrySession())) return;
+	if (QuestEventsFilePath.IsEmpty()) return;
+	const FVector Location = Player ? Player->GetActorLocation() : FVector::ZeroVector;
+	PendingQuestEventRows += FString::Printf(TEXT("%s,%.3f,%s,%s,%s,%s,%s,%s,%s,%s,%.3f,%.3f,%.3f\n"),
+		*FDateTime::UtcNow().ToIso8601(), FPlatformTime::Seconds() - SessionStartSeconds,
+		*EscapeCsv(EventName), *EscapeCsv(QuestId), *EscapeCsv(QuestType), *EscapeCsv(ObjectiveId),
+		*EscapeCsv(NPCId), *EscapeCsv(TrackedQuestId), *EscapeCsv(ActiveQuestIds), *EscapeCsv(ActivityContext),
+		Location.X, Location.Y, Location.Z);
+}
+
 void UPlayerTelemetrySubsystem::SendSampleToNetwork(const FString& Sample)
 {
 	UWorld* World = GetWorld();
@@ -299,6 +322,13 @@ void UPlayerTelemetrySubsystem::InvalidateNavigationDistance()
 
 void UPlayerTelemetrySubsystem::FlushPendingRows()
 {
+	if (!PendingQuestEventRows.IsEmpty() && !QuestEventsFilePath.IsEmpty())
+	{
+		if (FFileHelper::SaveStringToFile(PendingQuestEventRows, *QuestEventsFilePath,
+			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append))
+			PendingQuestEventRows.Reset();
+		else UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to append quest events: %s"), *QuestEventsFilePath);
+	}
 	if (PendingRows.IsEmpty() || CsvFilePath.IsEmpty())
 	{
 		return;
