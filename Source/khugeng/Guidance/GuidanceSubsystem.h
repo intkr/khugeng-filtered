@@ -16,6 +16,7 @@ class AStreetlightGuidance;
 class ALinearMovementGuidance;
 class AQuestActor;
 class AQuestObjectiveActor;
+class UGuidanceNetworkHandler;
 
 struct FGuidanceTickResponse;
 
@@ -25,9 +26,9 @@ class KHUGENG_API UGuidanceSubsystem : public UWorldSubsystem
 	GENERATED_BODY()
 
 public:
-	UGuidanceSubsystem();
-
+	void Initialize(FSubsystemCollectionBase& Collection) override;
 	void OnWorldBeginPlay(UWorld& InWorld) override;
+	virtual void Deinitialize() override;
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Load Spawnpoints for Streetlight Guidance"))
 	void LoadStreetlightSpawnpoints(const TArray<USplineComponent*>& Splines, const TArray<FVector>& Locations);
@@ -53,6 +54,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Get Current Objective Location"))
 	FVector GetObjectiveLocation() const;
 
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Start Python Server"))
+	void StartPythonServer();
+
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Stop Python Server"))
+	void StopPythonServer();
+
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Send Sample to Python Server"))
+	void SendSampleToPythonServer();
+
 	void HandleGuideResponse(const FGuidanceTickResponse& Response);
 
 private:
@@ -70,6 +80,10 @@ private:
 	FVector GetPlayerLocation() const;
 	void UpdateLastGuideTime();
 
+	void InitializePythonServer();
+	FString GeneratePostContent();
+	FString GetObjectiveID();
+
 	UPROPERTY()
 	TObjectPtr<UStreetlightGraph> StreetlightGraph;
 
@@ -82,6 +96,9 @@ private:
 	UPROPERTY()
 	TObjectPtr<AQuestActor> QuestActor;
 
+	UPROPERTY()
+	TObjectPtr<UGuidanceNetworkHandler> NetworkHandler;
+
 	// arbitrary light parameters
 	const int32 MaxLightsPerRequest = 5;
 	const float LightLifetime = 10.0f;
@@ -90,7 +107,12 @@ private:
 	// npc parameters
 	const double SearchDistance = 1200.0;
 
-	// Preserve the response throttle used before the master merge.
+	// network properties
+	FTimerHandle SampleHandle;
+	float SampleFrequency = 2.0f;
+	int32 MessageNumber = 0;
+
+	// response parameters
 	const double MinimumGuideInterval = 10.0;
 	double LastGuideTime = 0.0;
 };

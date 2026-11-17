@@ -5,6 +5,7 @@
 
 #include "NavigationSystem.h"
 #include "AIController.h"
+#include "Kismet/GameplayStatics.h"
 
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
@@ -22,16 +23,46 @@
 #include "QuestActor.h"
 #include "QuestObjectiveActor.h"
 
+#include "GuidanceNetworkHandler.h"
+
 DEFINE_LOG_CATEGORY(LogGuidance);
 
-UGuidanceSubsystem::UGuidanceSubsystem()
+void UGuidanceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
-    StreetlightGraph = CreateDefaultSubobject<UStreetlightGraph>(TEXT("StreetlightGraph"));
+    StreetlightGraph = NewObject<UStreetlightGraph>(this);
+    NetworkHandler = NewObject<UGuidanceNetworkHandler>(this);
 }
 
 void UGuidanceSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
     Super::OnWorldBeginPlay(InWorld);
+    InitializePythonServer();
+}
+
+void UGuidanceSubsystem::InitializePythonServer()
+{
+    MessageNumber = 0;
+
+    NetworkHandler->StartServer();
+
+    FTimerManager& TimerManager = GetWorld()->GetTimerManager();
+    TimerManager.SetTimer(
+        SampleHandle,
+        this,
+        &UGuidanceSubsystem::SendSampleToPythonServer,
+        1.0f / SampleFrequency,
+        true
+    );
+}
+
+void UGuidanceSubsystem::Deinitialize()
+{
+    Super::Deinitialize();
+
+    NetworkHandler->StopServer();
+
+    FTimerManager& TimerManager = GetWorld()->GetTimerManager();
+    TimerManager.ClearTimer(SampleHandle);
 }
 
 void UGuidanceSubsystem::LoadStreetlightSpawnpoints(const TArray<USplineComponent*>& Splines, const TArray<FVector>& Locations)
@@ -243,12 +274,78 @@ void UGuidanceSubsystem::OrderActorToMove(ACharacter* Actor, FVector Destination
     Controller->MoveToLocation(Destination, Radius);
 }
 
+void UGuidanceSubsystem::StartPythonServer()
+{
+    if (!GetWorld())
+    {
+        return;
+    }
+
+    NetworkHandler->StartServer();
+}
+
+void UGuidanceSubsystem::StopPythonServer()
+{
+    NetworkHandler->StopServer();
+}
+
+void UGuidanceSubsystem::SendSampleToPythonServer()
+{
+    if (!NetworkHandler->IsServerValid() || !GetWorld())
+    {
+        return;
+    }
+
+    NetworkHandler->PostToServer(GeneratePostContent());
+}
+
+FString UGuidanceSubsystem::GeneratePostContent()
+{
+    UWorld* World = GetWorld();
+    APawn* Player = UGameplayStatics::GetPlayerPawn(World, 0);
+    APlayerController* PlayerController = UGameplayStatics::GetPlayerController(World, 0);
+
+    if (!Player || !PlayerController)
+    {
+        return FString();
+    }
+
+    MessageNumber++;
+    FVector Position = Player->GetActorLocation();
+    FVector Velocity = Player->GetVelocity();
+    FRotator Rotation = Player->GetViewRotation();
+    double Distance = (GetObjectiveLocation() - Position).Length();
+
+    return FString::Printf(
+        TEXT("{\"session_id\":\"%s\",\"sequence\":%d,\"timestamp\":%.6f,")
+        TEXT("\"position\":{\"x\":%.6f,\"y\":%.6f,\"z\":%.6f},")
+        TEXT("\"velocity_cm_s\":{\"x\":%.6f,\"y\":%.6f,\"z\":%.6f},")
+        TEXT("\"camera_yaw\":%.6f,\"camera_pitch\":%.6f,")
+        TEXT("\"region_id\":\"NetworkTestRegion\",\"poi_nav_distance_cm\":{\"%s\":%.6f}}"),
+        TEXT(""), MessageNumber, World->GetTimeSeconds(),
+        Position.X, Position.Y, Position.Z,
+        Velocity.X, Velocity.Y, Velocity.Z,
+        Rotation.Yaw, Rotation.Pitch,
+        *GetObjectiveID(), Distance
+    );
+}
+
+FString UGuidanceSubsystem::GetObjectiveID()
+{
+    return QuestActor->GetCurrentObjective()->ObjectiveId.ToString();
+}
+
 FVector UGuidanceSubsystem::GetPlayerLocation() const
 {
-    const UWorld* World = GetWorld();
-    const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+    const APlayerController* Controller = GetWorld()->GetFirstPlayerController();
     const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
-    return IsValid(Pawn) ? Pawn->GetActorLocation() : FVector::ZeroVector;
+    if (!Pawn)
+    {
+        UE_LOG(LogGuidance, Warning, TEXT("Player pawn not found"));
+        return FVector();
+    }
+
+    return Pawn->GetActorLocation();
 }
 
 void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Response)
@@ -258,27 +355,26 @@ void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Respon
         return;
     }
 
-    // Restore the existing network response -> NPC guidance integration.
+    // temporarily fixed to npc
     ProvideNPCGuidance(GetPlayerLocation(), GetObjectiveLocation(), GetObjectiveRadius());
     UpdateLastGuideTime();
 }
 
 bool UGuidanceSubsystem::CanHandleResponse(const FGuidanceTickResponse& Response)
 {
-    const UWorld* World = GetWorld();
-    const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
-    const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
-    // During free exploration or after completion there is no destination to guide toward.
-    if (!World || !IsValid(Pawn) || !IsValid(QuestActor) || !QuestActor->bQuestActive
-        || !IsValid(QuestActor->GetCurrentObjective()))
-    {
-        return false;
-    }
+    //if (!Response.Lostness.bIsLost)
     if (Response.Lostness.LostScore < 0.6)
     {
         return false;
     }
-    return World->GetTimeSeconds() - LastGuideTime >= MinimumGuideInterval;
+
+    double Time = GetWorld()->GetTimeSeconds();
+    if (Time - LastGuideTime < MinimumGuideInterval)
+    {
+        return false;
+    }
+
+    return true;
 }
 
 void UGuidanceSubsystem::UpdateLastGuideTime()
