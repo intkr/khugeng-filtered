@@ -13,7 +13,6 @@
 #include "Components/SplineComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
-#include "GuidanceResponse/GuidanceTelemetryTypes.h"
 
 #include "GuidanceUtils.h"
 #include "StreetlightGuidance.h"

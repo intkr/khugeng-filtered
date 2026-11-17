@@ -12,7 +12,6 @@
 #include "Misc/Paths.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
-#include "GuidanceResponse/Testing/GuidanceNetworkTestSubsystem.h"
 
 namespace PlayerTelemetry
 {
@@ -234,28 +233,6 @@ void UPlayerTelemetrySubsystem::RecordSample()
 		*EscapeCsv(CurrentObjectiveName),
 		bCurrentQuestCompleted ? TEXT("true") : TEXT("false"),
 		TotalDistanceCentimeters);
-
-	// TODO: replace "NetworkTestGoal" with the actual objective ID
-	FString Sample = FString::Printf(
-		TEXT("\"timestamp\":%.6f,")
-		TEXT("\"position\":{\"x\":%.6f,\"y\":%.6f,\"z\":%.6f},")
-		TEXT("\"velocity_cm_s\":{\"x\":%.6f,\"y\":%.6f,\"z\":%.6f},")
-		TEXT("\"camera_yaw\":%.6f,\"camera_pitch\":%.6f,")
-		TEXT("\"region_id\":\"NetworkTestRegion\",\"poi_nav_distance_cm\":{\"NetworkTestGoal\":%.6f}}"),
-		GetWorld()->GetTimeSeconds(),
-		PlayerLocation.X,
-		PlayerLocation.Y,
-		PlayerLocation.Z,
-		Velocity.X,
-		Velocity.Y,
-		Velocity.Z,
-		CameraRotation.Yaw,
-		CameraRotation.Pitch,
-		ObjectiveDistance
-	);
-
-	//PendingRows += Sample;
-	SendSampleToNetwork(Sample);
 }
 
 void UPlayerTelemetrySubsystem::RecordQuestEvent(const FString& EventName, const FString& QuestId,
@@ -271,23 +248,6 @@ void UPlayerTelemetrySubsystem::RecordQuestEvent(const FString& EventName, const
 		*EscapeCsv(EventName), *EscapeCsv(QuestId), *EscapeCsv(QuestType), *EscapeCsv(ObjectiveId),
 		*EscapeCsv(NPCId), *EscapeCsv(TrackedQuestId), *EscapeCsv(ActiveQuestIds), *EscapeCsv(ActivityContext),
 		Location.X, Location.Y, Location.Z);
-}
-
-void UPlayerTelemetrySubsystem::SendSampleToNetwork(const FString& Sample)
-{
-	UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
-
-	UGuidanceNetworkTestSubsystem* Subsystem = World->GetSubsystem<UGuidanceNetworkTestSubsystem>();
-	if (!Subsystem)
-	{
-		return;
-	}
-
-	Subsystem->SendSample(Sample);
 }
 
 double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn)
