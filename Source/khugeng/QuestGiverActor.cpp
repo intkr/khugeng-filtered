@@ -2,6 +2,8 @@
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Animation/AnimSequence.h"
+#include "Engine/SkeletalMesh.h"
 
 AQuestGiverActor::AQuestGiverActor()
 {
@@ -26,4 +28,38 @@ AQuestGiverActor::AQuestGiverActor()
 FName AQuestGiverActor::GetStableNPCId() const
 {
 	return NPCId.IsNone() ? GetFName() : NPCId;
+}
+
+void AQuestGiverActor::BeginPlay()
+{
+	Super::BeginPlay();
+	PersonMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+	PersonMesh->bEnableUpdateRateOptimizations = true;
+	PlayNPCAnimation(IdleAnimation);
+}
+
+bool AQuestGiverActor::PlayNPCAnimation(UAnimSequence* Animation)
+{
+	if (!Animation) return false;
+	const USkeletalMesh* Mesh = PersonMesh->GetSkeletalMeshAsset();
+	if (!Mesh || !Mesh->GetSkeleton() || Mesh->GetSkeleton() != Animation->GetSkeleton() || Animation->HasRootMotion())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("%s: NPC animation %s must use the same skeleton and have root motion disabled."), *GetName(), *Animation->GetName());
+		return false;
+	}
+	PersonMesh->PlayAnimation(Animation, true);
+	return true;
+}
+
+void AQuestGiverActor::NotifyConversationStarted()
+{
+	// Only enable the automatic pair when an idle sequence exists to return to.
+	if (IdleAnimation && PlayNPCAnimation(IdleAnimation)) PlayNPCAnimation(TalkingAnimation);
+	OnConversationStarted();
+}
+
+void AQuestGiverActor::NotifyConversationEnded()
+{
+	PlayNPCAnimation(IdleAnimation);
+	OnConversationEnded();
 }

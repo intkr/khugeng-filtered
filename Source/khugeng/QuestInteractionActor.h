@@ -9,6 +9,7 @@
 class AQuestGiverActor;
 class APlayerController;
 class UQuestInteractionWidget;
+class UUserWidget;
 
 /** Place ONE per level. Works with existing player Blueprints without changing their input graph. */
 UCLASS(Blueprintable)
@@ -25,6 +26,9 @@ public:
 	FKey CloseDialogueKey = EKeys::X;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Interaction")
 	bool bRequireLineOfSight = true;
+	// Optional existing tracker replaced by this actor's journal. Other HUDs stay intact.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Interaction")
+	TSubclassOf<UUserWidget> ReplacedTrackerWidgetClass;
 	UFUNCTION(BlueprintCallable, Category="Quest|Interaction")
 	void Interact();
 	UFUNCTION(BlueprintCallable, Category="Quest|Interaction")

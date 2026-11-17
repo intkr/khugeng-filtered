@@ -8,6 +8,7 @@ class AQuestActor;
 class USceneComponent;
 class USkeletalMeshComponent;
 class UStaticMeshComponent;
+class UAnimSequence;
 
 /** Place in the park and assign a mesh, dialogue, and one ordered quest. */
 UCLASS(Blueprintable)
@@ -22,6 +23,11 @@ public:
 	TObjectPtr<USkeletalMeshComponent> PersonMesh;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="NPC|Components")
 	TObjectPtr<UStaticMeshComponent> StaticPersonMesh;
+	// Optional. Leave empty to keep an existing Animation Blueprint in control.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Animation")
+	TObjectPtr<UAnimSequence> IdleAnimation;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Animation")
+	TObjectPtr<UAnimSequence> TalkingAnimation;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC")
 	FName NPCId = NAME_None;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC")
@@ -43,4 +49,10 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category="NPC|Quest")
 	void OnQuestAccepted();
 	FName GetStableNPCId() const;
+	void NotifyConversationStarted();
+	void NotifyConversationEnded();
+protected:
+	virtual void BeginPlay() override;
+private:
+	bool PlayNPCAnimation(UAnimSequence* Animation);
 };

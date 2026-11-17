@@ -3,6 +3,7 @@
 #include "QuestActor.h"
 #include "QuestJournalSubsystem.h"
 #include "QuestInteractionWidget.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "QuestObjectiveActor.h"
 #include "Components/InputComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -58,6 +59,12 @@ void AQuestInteractionActor::PollInteraction()
 		InputComponent->BindKey(CycleQuestKey, IE_Pressed, this, &AQuestInteractionActor::CycleQuest);
 		InputComponent->BindKey(CloseDialogueKey, IE_Pressed, this, &AQuestInteractionActor::CloseDialogue);
 		if (HUD) HUD->RemoveFromParent();
+		if (ReplacedTrackerWidgetClass)
+		{
+			TArray<UUserWidget*> OldTrackers;
+			UWidgetBlueprintLibrary::GetAllWidgetsOfClass(this, OldTrackers, ReplacedTrackerWidgetClass, true);
+			for (UUserWidget* Tracker : OldTrackers) if (Tracker && Tracker->GetOwningPlayer() == PC) Tracker->RemoveFromParent();
+		}
 		HUD = CreateWidget<UQuestInteractionWidget>(PC);
 		if (HUD) HUD->AddToPlayerScreen(20);
 		if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
@@ -124,7 +131,7 @@ void AQuestInteractionActor::Interact()
 		if (UPawnMovementComponent* Movement = PC->GetPawn()->GetMovementComponent()) Movement->StopMovementImmediately();
 		if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
 			Journal->BeginDialogue(DialogueNPC->GetStableNPCId());
-		DialogueNPC->OnConversationStarted();
+		DialogueNPC->NotifyConversationStarted();
 		RefreshDialogue();
 		return;
 	}
@@ -213,7 +220,7 @@ void AQuestInteractionActor::CloseDialogue()
 	}
 	bInputLockedForDialogue = false;
 	bDialogueOpen = false;
-	if (DialogueNPC.IsValid()) DialogueNPC->OnConversationEnded();
+	if (DialogueNPC.IsValid()) DialogueNPC->NotifyConversationEnded();
 	DialogueNPC.Reset();
 	if (HUD) { HUD->HideDialogue(); HUD->UpdatePrompt(FText::GetEmpty()); }
 }
