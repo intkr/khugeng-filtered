@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "LinearMovementGuidance.h"
+#include "StreetlightGuidance.h"
 
 #include "GuidanceSubsystem.generated.h"
 
@@ -19,6 +20,24 @@ class AQuestObjectiveActor;
 class UGuidanceNetworkHandler;
 
 struct FGuidanceTickResponse;
+
+USTRUCT(BlueprintType)
+struct FStreetlightGuidanceMetaParameters // name sucks ass
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool LimitLightsPerRequest = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 MaxLightsPerRequest = 5;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float GuideLifetime = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float AnimationDelay = 1.0f;
+};
 
 UCLASS()
 class KHUGENG_API UGuidanceSubsystem : public UWorldSubsystem
@@ -36,6 +55,8 @@ public:
 	void LoadGuidanceClasses(const TArray<TSubclassOf<ALinearMovementGuidance>>& BirdTypes, const TArray<TSubclassOf<ACharacter>>& NPCTypes);
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Connect To Quest Actor"))
 	void ConnectToQuestActor(AQuestActor* Actor);
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Streetlight Parameters"))
+	void SetStreetlightParameters(FStreetlightGuidanceParameters Parameters, FStreetlightGuidanceMetaParameters MetaParameters);
 
 	// Spawns a guidance Actor.
 	// An optional parameter to specify a desired type of guidance may be added in the future
@@ -66,6 +87,7 @@ public:
 	void HandleGuideResponse(const FGuidanceTickResponse& Response);
 
 private:
+	bool IsObjectiveValid() const;
 	bool IsObjectiveWithinProximity(FVector Location, float ObjectiveRadiusMultiplier = 2.0f) const;
 	float GetObjectiveRadius() const;
 
@@ -100,9 +122,11 @@ private:
 	TObjectPtr<UGuidanceNetworkHandler> NetworkHandler;
 
 	// arbitrary light parameters
-	const int32 MaxLightsPerRequest = 5;
-	const float LightLifetime = 10.0f;
-	const float LightAnimationDelay = 1.0f;
+	UPROPERTY()
+	FStreetlightGuidanceParameters LightParameters = FStreetlightGuidanceParameters();
+
+	UPROPERTY()
+	FStreetlightGuidanceMetaParameters LightMetaParameters = FStreetlightGuidanceMetaParameters();
 	
 	// npc parameters
 	const double SearchDistance = 1200.0;

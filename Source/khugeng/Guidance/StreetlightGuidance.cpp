@@ -10,7 +10,7 @@ AStreetlightGuidance::AStreetlightGuidance()
 
 	Timeline = CreateDefaultSubobject<UTimelineComponent>(TEXT("Timeline"));
 
-	InitializeLightParameters();
+	InitializeLightParameters(FStreetlightGuidanceParameters());
 }
 
 void AStreetlightGuidance::InitializeLight(float Duration, float Delay)
@@ -20,11 +20,13 @@ void AStreetlightGuidance::InitializeLight(float Duration, float Delay)
 	StartTimers(Duration, Delay, AnimationDuration);
 }
 
-void AStreetlightGuidance::InitializeLightParameters()
+void AStreetlightGuidance::InitializeLightParameters(FStreetlightGuidanceParameters Params)
 {
-	Light->SetSourceRadius(0.0f);
-	Light->SetAttenuationRadius(1000.0f);
-	Light->SetLightColor(FLinearColor(1.0f, 1.0f, 1.0f));
+	Parameters = Params;
+	
+	Light->SetSourceRadius(Parameters.SourceRadius);
+	Light->SetAttenuationRadius(Parameters.AttenuationRadius);
+	Light->SetLightColor(Parameters.Color);
 	Light->SetIntensityUnits(ELightUnits::Candelas);
 	Light->SetIntensity(0.0f);
 }
@@ -57,7 +59,7 @@ void AStreetlightGuidance::SetupAnimation(float Duration)
 	UCurveFloat* Curve = NewObject<UCurveFloat>(this);
 	FRichCurve& FloatCurve = Curve->FloatCurve;
 	AddToCurve(FloatCurve, 0.0f, 0.0f, RCIM_Cubic);
-	AddToCurve(FloatCurve, Duration, Intensity, RCIM_Cubic);
+	AddToCurve(FloatCurve, Duration, Parameters.Intensity, RCIM_Cubic);
 
 	FOnTimelineFloat ProgressCallback;
 	ProgressCallback.BindUFunction(this, FName("OnTimelineFloat"));

@@ -85,6 +85,12 @@ void UGuidanceSubsystem::ConnectToQuestActor(AQuestActor* Actor)
     QuestActor = Actor;
 }
 
+void UGuidanceSubsystem::SetStreetlightParameters(FStreetlightGuidanceParameters Parameters, FStreetlightGuidanceMetaParameters MetaParameters)
+{
+    LightParameters = Parameters;
+    LightMetaParameters = MetaParameters;
+}
+
 void UGuidanceSubsystem::ProvideGuidance(FVector Location, FVector Destination)
 {
     ProvideBirdGuidance(Location, Destination, FLinearMovementGuidanceParameters());
@@ -162,9 +168,14 @@ void UGuidanceSubsystem::ProvideNPCGuidance(FVector Location, FVector Destinatio
     OrderActorToMove(Actor, Destination, DestinationRadius);
 }
 
+bool UGuidanceSubsystem::IsObjectiveValid() const
+{
+    return IsValid(QuestActor) && IsValid(QuestActor->GetCurrentObjective());
+}
+
 bool UGuidanceSubsystem::IsObjectiveWithinProximity(FVector Location, float ObjectiveRadiusMultiplier) const
 {
-    if (!IsValid(QuestActor) || !IsValid(QuestActor->GetCurrentObjective()))
+    if (!IsObjectiveValid())
     {
         return false;
     }
@@ -176,24 +187,22 @@ bool UGuidanceSubsystem::IsObjectiveWithinProximity(FVector Location, float Obje
 
 FVector UGuidanceSubsystem::GetObjectiveLocation() const
 {
-    if (!IsValid(QuestActor))
+    if (!IsObjectiveValid())
     {
         return FVector();
     }
 
-    AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
-    return IsValid(Objective) ? Objective->GetActorLocation() : FVector::ZeroVector;
+    return QuestActor->GetCurrentObjective()->GetActorLocation();
 }
 
 float UGuidanceSubsystem::GetObjectiveRadius() const
 {
-    if (!IsValid(QuestActor))
+    if (!IsObjectiveValid() || !IsValid(QuestActor->GetCurrentObjective()->CompletionSphere))
     {
         return 0.0f;
     }
 
-    AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
-    return IsValid(Objective) && Objective->CompletionSphere ? Objective->CompletionSphere->GetScaledSphereRadius() : 0.0f;
+    return QuestActor->GetCurrentObjective()->CompletionSphere->GetScaledSphereRadius();
 }
 
 void UGuidanceSubsystem::SpawnStreetlights(TArray<FVector>& SpawnLocations, FVector Offset) const
@@ -203,14 +212,19 @@ void UGuidanceSubsystem::SpawnStreetlights(TArray<FVector>& SpawnLocations, FVec
     FRotator Rotation = FRotator();
 
     AStreetlightGuidance* Streetlight;
-    int32 Count = std::min(SpawnLocations.Num(), MaxLightsPerRequest);
+    int32 Count = SpawnLocations.Num();
+    if (LightMetaParameters.LimitLightsPerRequest)
+    {
+        Count = std::min(SpawnLocations.Num(), LightMetaParameters.MaxLightsPerRequest);
+    }
     for (int32 Index = 0; Index < Count; Index++)
     {
         FVector Location = SpawnLocations[Index] + Offset;
         Streetlight = GetWorld()->SpawnActor<AStreetlightGuidance>(AStreetlightGuidance::StaticClass(), Location, Rotation, Parameters);
         if (Streetlight)
         {
-            Streetlight->InitializeLight(LightLifetime, LightAnimationDelay * (float)Index);
+            Streetlight->InitializeLight(LightMetaParameters.GuideLifetime, LightMetaParameters.AnimationDelay * (float)Index);
+            Streetlight->InitializeLightParameters(LightParameters);
         }
     }
 }
@@ -332,6 +346,11 @@ FString UGuidanceSubsystem::GeneratePostContent()
 
 FString UGuidanceSubsystem::GetObjectiveID()
 {
+    if (!IsObjectiveValid())
+    {
+        return FString();
+    }
+
     return QuestActor->GetCurrentObjective()->ObjectiveId.ToString();
 }
 
