@@ -79,6 +79,26 @@ struct KHUGENG_API FGuidanceTickResponse
 	FGuidanceLostnessState Lostness;
 };
 
+UENUM(BlueprintType)
+enum class EGuidanceType : uint8
+{
+	Streetlight,
+	Bird,
+	NPC
+};
+
+USTRUCT(BlueprintType)
+struct KHUGENG_API FGuidanceAttributes
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	double IdealLostScore;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	double IdealDistance;
+};
+
 /**
  * 
  */

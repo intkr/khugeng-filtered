@@ -30,12 +30,20 @@ void UGuidanceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
     StreetlightGraph = NewObject<UStreetlightGraph>(this);
     NetworkHandler = NewObject<UGuidanceNetworkHandler>(this);
+
+    NetworkHandler->GuianceResponseReceived.AddDynamic(this, &UGuidanceSubsystem::HandleGuideResponse);
 }
 
 void UGuidanceSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
     Super::OnWorldBeginPlay(InWorld);
+    
     InitializePythonServer();
+
+    // absolutely arbitrary with no baseline idk
+    SetGuidanceAttributes(EGuidanceType::Streetlight, FGuidanceAttributes(0.6, 15000));
+    SetGuidanceAttributes(EGuidanceType::Bird, FGuidanceAttributes(0.3, 20000));
+    SetGuidanceAttributes(EGuidanceType::NPC, FGuidanceAttributes(0.5, 8000));
 }
 
 void UGuidanceSubsystem::InitializePythonServer()
@@ -90,10 +98,25 @@ void UGuidanceSubsystem::SetStreetlightParameters(FStreetlightGuidanceParameters
     LightMetaParameters = MetaParameters;
 }
 
-void UGuidanceSubsystem::ProvideGuidance(FVector Location, FVector Destination)
+void UGuidanceSubsystem::SetGuidanceAttributes(EGuidanceType Type, FGuidanceAttributes Attribute)
 {
-    ProvideBirdGuidance(Location, Destination, FLinearMovementGuidanceParameters());
-    ProvideLightGuidance(Location, Destination);
+    Attributes.Emplace(Type, Attribute);
+}
+
+void UGuidanceSubsystem::ProvideGuidance(FVector Location, FVector Destination, EGuidanceType Type)
+{
+    switch (Type)
+    {
+    case EGuidanceType::Streetlight:
+        ProvideLightGuidance(Location, Destination);
+        break;
+    case EGuidanceType::Bird:
+        ProvideBirdGuidance(Location, Destination, FLinearMovementGuidanceParameters());
+        break;
+    case EGuidanceType::NPC:
+        ProvideNPCGuidance(Location, Destination, GetObjectiveRadius());
+        break;
+    }
 }
 
 void UGuidanceSubsystem::ProvideBirdGuidance(FVector Location, FVector Destination, FLinearMovementGuidanceParameters Parameters)
@@ -373,15 +396,13 @@ void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Respon
         return;
     }
 
-    // temporarily fixed to npc
-    ProvideNPCGuidance(GetPlayerLocation(), GetObjectiveLocation(), GetObjectiveRadius());
+    ProvideGuidance(GetPlayerLocation(), GetObjectiveLocation(), ChooseType(Response));
     UpdateLastGuideTime();
 }
 
 bool UGuidanceSubsystem::CanHandleResponse(const FGuidanceTickResponse& Response)
 {
-    //if (!Response.Lostness.bIsLost)
-    if (Response.Lostness.LostScore < 0.6)
+    if (!Response.Lostness.bIsLost)
     {
         return false;
     }
@@ -393,6 +414,43 @@ bool UGuidanceSubsystem::CanHandleResponse(const FGuidanceTickResponse& Response
     }
 
     return true;
+}
+
+EGuidanceType UGuidanceSubsystem::ChooseType(const FGuidanceTickResponse& Response)
+{
+    TArray<TPair<EGuidanceType, double>> Weights;
+
+    double Distance = (GetObjectiveLocation() - GetPlayerLocation()).Length();
+    double Score = Response.Lostness.LostScore;
+    double Sum = 0.0;
+    for (const auto& [Type, Attribute] : Attributes)
+    {
+        // best match will have lowest weight here
+        double Weight = FMath::Loge(FMath::Abs(Distance - Attribute.IdealDistance) + 1.0) * FMath::Abs(Score - Attribute.IdealLostScore);
+        Weights.Emplace(Type, Weight);
+
+        Sum += Weight;
+    }
+
+    // normalize and make the best match have the largest weight
+    for (auto& [Type, Weight] : Weights)
+    {
+        Weight = 1.0 - Weight / Sum;
+    }
+
+    double RandomValue = double(FMath::FRand());
+    int32 Index = 0;
+    for (int32 i = 0; i < Weights.Num() - 1; i++)
+    {
+        RandomValue -= Weights[i].Value;
+
+        if (RandomValue <= 0.0)
+        {
+            break;
+        }
+    }
+
+    return Weights[Index].Key;
 }
 
 void UGuidanceSubsystem::UpdateLastGuideTime()

@@ -57,11 +57,8 @@ public:
 	void ConnectToQuestActor(AQuestActor* Actor);
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Streetlight Parameters"))
 	void SetStreetlightParameters(FStreetlightGuidanceParameters Parameters, FStreetlightGuidanceMetaParameters MetaParameters);
-
-	// Spawns a guidance Actor.
-	// An optional parameter to specify a desired type of guidance may be added in the future
-	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Randomly Provide Environmental Guidance"))
-	void ProvideGuidance(FVector Location, FVector Destination);
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Streetlight Parameters"))
+	void SetGuidanceAttributes(EGuidanceType Type, FGuidanceAttributes Attribute);
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Provide Environmental Guidance (Birds)"))
 	void ProvideBirdGuidance(FVector Location, FVector Destination, FLinearMovementGuidanceParameters Parameters);
@@ -84,6 +81,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Send Sample to Python Server"))
 	void SendSampleToPythonServer();
 
+	UFUNCTION()
 	void HandleGuideResponse(const FGuidanceTickResponse& Response);
 
 private:
@@ -105,6 +103,9 @@ private:
 	void InitializePythonServer();
 	FString GeneratePostContent();
 	FString GetObjectiveID();
+
+	void ProvideGuidance(FVector Location, FVector Destination, EGuidanceType Type);
+	EGuidanceType ChooseType(const FGuidanceTickResponse& Response);
 
 	UPROPERTY()
 	TObjectPtr<UStreetlightGraph> StreetlightGraph;
@@ -139,4 +140,7 @@ private:
 	// response parameters
 	const double MinimumGuideInterval = 10.0;
 	double LastGuideTime = 0.0;
+
+	UPROPERTY()
+	TMap<EGuidanceType, FGuidanceAttributes> Attributes;
 };

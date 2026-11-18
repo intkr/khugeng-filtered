@@ -3,10 +3,14 @@
 
 #include "Guidance/GuidanceNetworkHandler.h"
 
+#include "Json.h"
+
+#include "GuidanceUtils.h"
+
 void UGuidanceNetworkHandler::StartServer()
 {
 	FString URL = TEXT("uvicorn");
-	FString Parameters = TEXT("app.main:app --host 127.0.0.1 --port 8003 --reload");
+	FString Parameters = FString::Printf(TEXT("app.main:app --host 127.0.0.1 --port %d --reload"), ServerPort);
 	const FString ServerDirectory = FPaths::ConvertRelativePathToFull(
 		FPaths::Combine(FPaths::ProjectDir(), TEXT("Python/model_server")));
 
@@ -43,7 +47,7 @@ void UGuidanceNetworkHandler::OnReadyTimeout()
 {
 	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetVerb(TEXT("POST"));
-	Request->SetURL(TEXT("http://127.0.0.1:8003/health"));
+	Request->SetURL(FString::Printf(TEXT("http://127.0.0.1:%d/health"), ServerPort));
 	Request->OnProcessRequestComplete().BindUObject(this, &UGuidanceNetworkHandler::OnHealthRequestComplete);
 	Request->ProcessRequest();
 }
@@ -60,7 +64,8 @@ void UGuidanceNetworkHandler::OnHealthRequestComplete(FHttpRequestPtr Request, F
 	{
 	case EHttpRequestStatus::Succeeded:
 		SetServerStatusAndStopTimer(EServerStatus::Success);
-		UE_LOG(LogTemp, Log, TEXT("server started and running on 127.0.0.1:8003"));
+		UE_LOG(LogTemp, Log, TEXT("server started and running on 127.0.0.1:%d"), ServerPort);
+		break;
 
 	default:
 		RemainingAttempts--;
@@ -79,10 +84,12 @@ void UGuidanceNetworkHandler::SetServerStatusAndStopTimer(EServerStatus Status)
 	FTimerManager& TimerManager = GetWorld()->GetTimerManager();
 	TimerManager.ClearTimer(ReadyHandle);
 }
+
 void UGuidanceNetworkHandler::StopServer()
 {
 	if (ServerHandle.IsValid())
 	{
+		FPlatformProcess::TerminateProc(ServerHandle, true);
 		FPlatformProcess::CloseProc(ServerHandle);
 		UE_LOG(LogTemp, Log, TEXT("kill"));
 	}
@@ -94,7 +101,7 @@ void UGuidanceNetworkHandler::PostToServer(FString Content)
 	Request->SetVerb(TEXT("POST"));
 	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
 	Request->SetContentAsString(Content);
-	Request->SetURL(TEXT("http://127.0.0.1:8003/v1/telemetry"));
+	Request->SetURL(FString::Printf(TEXT("http://127.0.0.1:%d/v1/telemetry"), ServerPort));
 	Request->OnProcessRequestComplete().BindUObject(this, &UGuidanceNetworkHandler::OnProcessRequestComplete);
 	Request->ProcessRequest();
 }
@@ -114,5 +121,109 @@ void UGuidanceNetworkHandler::OnProcessRequestComplete(FHttpRequestPtr Request, 
 	}
 
 	FString Content = Response->GetContentAsString();
-	UE_LOG(LogTemp, Log, TEXT("%s"), *Content);
+	GuianceResponseReceived.Broadcast(ParseResponse(Content));
+}
+
+FGuidanceTickResponse UGuidanceNetworkHandler::ParseResponse(FString Content)
+{
+	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Content);
+	TSharedPtr<FJsonObject> Json;
+
+	if (!FJsonSerializer::Deserialize(Reader, Json))
+	{
+		UE_LOG(LogTemp, Log, TEXT("failed"));
+
+		return FGuidanceTickResponse();
+	}
+
+	if (!GetBoolField(Json, TEXT("accepted")))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("not accepted, response seq #%d"), GetIntegerField(Json, TEXT("sequence")));
+
+		return FGuidanceTickResponse();
+	}
+
+	FGuidanceTickResponse Response;
+	Response.Sequence = GetIntegerField(Json, TEXT("sequence"));
+	Response.Intent = ParseIntent(Json->GetObjectField(TEXT("intent")));
+	Response.Lostness = ParseLostness(Json->GetObjectField(TEXT("lostness")));
+	return Response;
+}
+
+FGuidanceIntentState UGuidanceNetworkHandler::ParseIntent(TSharedPtr<FJsonObject> Json)
+{
+	if (!Json.IsValid())
+	{
+		return FGuidanceIntentState();
+	}
+
+	FGuidanceIntentState State;
+
+	FString Mode = Json->GetStringField(TEXT("mode"));
+	if (Mode == TEXT("EXPLORING"))
+	{
+		State.Mode = EGuidanceIntentMode::Exploring;
+	}
+	else if (Mode == TEXT("COMMITTED"))
+	{
+		State.Mode = EGuidanceIntentMode::Committed;
+	}
+
+	State.GoalId = GetStringField(Json, TEXT("goal_id"));
+	State.GoalEpoch = GetIntegerField(Json, TEXT("goal_epoch"));
+	State.bHasGoalId = !State.GoalId.IsEmpty();
+
+	return State;
+}
+
+FGuidanceLostnessState UGuidanceNetworkHandler::ParseLostness(TSharedPtr<FJsonObject> Json)
+{
+	if (!Json.IsValid())
+	{
+		return FGuidanceLostnessState();
+	}
+
+	FGuidanceLostnessState State;
+
+	State.bEnabled = GetBoolField(Json, TEXT("enabled"));
+	State.GoalId = GetStringField(Json, TEXT("goal_id"));
+	State.bHasGoalId = !State.GoalId.IsEmpty();
+	State.GoalEpoch = GetIntegerField(Json, TEXT("goal_epoch"));
+	State.LostScore = GetNumberField(Json, TEXT("lost_score"));
+	State.bIsLost = GetBoolField(Json, TEXT("is_lost"));
+	State.bInGracePeriod = GetBoolField(Json, TEXT("in_grace_period"));
+	State.Reason = GetStringField(Json, TEXT("reason"));
+	State.bHasReason = !State.Reason.IsEmpty();
+
+	return State;
+}
+
+TSharedPtr<FJsonObject> UGuidanceNetworkHandler::GetObjectField(TSharedPtr<FJsonObject> Json, FStringView FieldName)
+{
+	TSharedPtr<FJsonValue> Value = Json->TryGetField(FieldName);
+	return (Value.IsValid() && Value->Type != EJson::Null) ? Value->AsObject() : TSharedPtr<FJsonObject>();
+}
+
+FString UGuidanceNetworkHandler::GetStringField(TSharedPtr<FJsonObject> Json, FStringView FieldName, FString Default)
+{
+	TSharedPtr<FJsonValue> Value = Json->TryGetField(FieldName);
+	return (Value.IsValid() && Value->Type != EJson::Null) ? Value->AsString() : Default;
+}
+
+bool UGuidanceNetworkHandler::GetBoolField(TSharedPtr<FJsonObject> Json, FStringView FieldName, bool Default)
+{
+	TSharedPtr<FJsonValue> Value = Json->TryGetField(FieldName);
+	return (Value.IsValid() && Value->Type != EJson::Null) ? Value->AsBool() : Default;
+}
+
+int32 UGuidanceNetworkHandler::GetIntegerField(TSharedPtr<FJsonObject> Json, FStringView FieldName, int32 Default)
+{
+	TSharedPtr<FJsonValue> Value = Json->TryGetField(FieldName);
+	return (Value.IsValid() && Value->Type != EJson::Null) ? int32(Value->AsNumber()) : Default;
+}
+
+double UGuidanceNetworkHandler::GetNumberField(TSharedPtr<FJsonObject> Json, FStringView FieldName, double Default)
+{
+	TSharedPtr<FJsonValue> Value = Json->TryGetField(FieldName);
+	return (Value.IsValid() && Value->Type != EJson::Null) ? Value->AsNumber() : Default;
 }
