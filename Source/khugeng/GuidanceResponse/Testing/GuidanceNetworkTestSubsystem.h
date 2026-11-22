@@ -19,8 +19,8 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 
-	// temporary until i remove all the slop
-	void SendSample(const FString& Sample);
+	// Receives a complete JSON frame sharing the CSV session/sequence; pending frames coalesce to the latest.
+	void SendSample(const FString& Sample, const FString& SampleSessionId, int64 SampleSequence);
 
 private:
 	enum class EPhase : uint8
@@ -41,6 +41,8 @@ private:
 	FGuidanceResponseProcessor Processor;
 	FString SessionId;
 	FString DuplicateBody;
+	FString PendingLiveBody, PendingLiveSessionId;
+	int64 PendingLiveSequence = 0;
 	int32 Port = 18080;
 	int64 NextSequence = 0;
 	double StartDeadline = 0.0;

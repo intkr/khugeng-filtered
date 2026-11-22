@@ -8,6 +8,7 @@
 
 class USceneComponent;
 class USphereComponent;
+class UArrowComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FQuestObjectiveCompletedSignature, AQuestObjectiveActor*, Objective);
 
@@ -25,6 +26,18 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Quest|Components")
 	TObjectPtr<USphereComponent> CompletionSphere;
+
+
+	/** Place this arrow on reachable ground (e.g. cafe entrance), separately from the completion sphere. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Quest|Navigation")
+	TObjectPtr<UArrowComponent> NavigationGoal;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Navigation")
+	bool bUseNavigationGoal = false;
+	/** Small local projection only; never silently search an entire landmark for a different destination. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Navigation")
+	FVector NavigationProjectionExtent = FVector(100,100,250);
+	UFUNCTION(BlueprintPure, Category="Quest|Navigation")
+	FVector GetNavigationGoalLocation() const;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest")
 	FName ObjectiveId = NAME_None;

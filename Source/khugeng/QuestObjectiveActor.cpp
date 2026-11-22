@@ -3,6 +3,7 @@
 #include "QuestObjectiveActor.h"
 
 #include "Components/SceneComponent.h"
+#include "Components/ArrowComponent.h"
 #include "Components/SphereComponent.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -12,6 +13,10 @@ AQuestObjectiveActor::AQuestObjectiveActor()
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
+	NavigationGoal = CreateDefaultSubobject<UArrowComponent>(TEXT("NavigationGoal"));
+	NavigationGoal->SetupAttachment(SceneRoot);
+	NavigationGoal->SetArrowColor(FLinearColor::Green);
+	NavigationGoal->SetHiddenInGame(true);
 
 	CompletionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("CompletionSphere"));
 	CompletionSphere->SetupAttachment(SceneRoot);
@@ -70,4 +75,9 @@ void AQuestObjectiveActor::HandleCompletionSphereOverlap(
 	{
 		CompleteObjective();
 	}
+}
+
+FVector AQuestObjectiveActor::GetNavigationGoalLocation() const
+{
+	return bUseNavigationGoal && NavigationGoal ? NavigationGoal->GetComponentLocation() : GetActorLocation();
 }

@@ -40,11 +40,12 @@ bool UQuestJournalSubsystem::CanStartQuest(AQuestActor* Quest, FText& Reason) co
 		Reason = NSLOCTEXT("QuestJournal", "AlreadyAccepted", "이미 수락했거나 완료한 부탁입니다.");
 		return false;
 	}
+	if (!Quest->ValidateScenario(Reason)) return false;
 	// Objective actors carry mutable completion state. Concurrent quests need distinct
 	// objective instances, even when they point at the same physical landmark.
 	for (AQuestActor* Active : GetActiveQuests())
 	{
-		for (AQuestObjectiveActor* Objective : Quest->Objectives)
+		for (AQuestObjectiveActor* Objective : Quest->GetConfiguredObjectives())
 		{
 			if (IsValid(Objective) && Active->SelectedObjectives.Contains(Objective))
 			{
@@ -59,7 +60,7 @@ bool UQuestJournalSubsystem::CanStartQuest(AQuestActor* Quest, FText& Reason) co
 bool UQuestJournalSubsystem::CanAcceptQuest(AQuestActor* Quest, FText& Reason) const
 {
 	if (!CanStartQuest(Quest, Reason)) return false;
-	for (AQuestObjectiveActor* Objective : Quest->Objectives)
+	for (AQuestObjectiveActor* Objective : Quest->GetConfiguredObjectives())
 	{
 		if (IsValid(Objective)) return true;
 	}

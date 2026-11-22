@@ -192,7 +192,7 @@ void AQuestInteractionActor::RefreshDialogue()
 			{
 				const FText Type = Quest->QuestType == EQuestType::Main ? NSLOCTEXT("QuestInteraction", "Main", "메인 퀘스트") : NSLOCTEXT("QuestInteraction", "Side", "서브퀘스트");
 				AQuestObjectiveActor* First = nullptr;
-				for (AQuestObjectiveActor* Objective : Quest->Objectives) if (IsValid(Objective)) { First = Objective; break; }
+				for (AQuestObjectiveActor* Objective : Quest->GetConfiguredObjectives()) if (IsValid(Objective)) { First = Objective; break; }
 				Body = FText::Format(NSLOCTEXT("QuestInteraction", "Offer", "[{0}] {1}\n\n첫 번째 목적지: {2}\n이 부탁을 맡아 주시겠어요?"),
 					Type, FText::FromString(Quest->GetTelemetryQuestName()), First ? First->ObjectiveName : FText::GetEmpty());
 				Action = NSLOCTEXT("QuestInteraction", "Accept", "수락하기");

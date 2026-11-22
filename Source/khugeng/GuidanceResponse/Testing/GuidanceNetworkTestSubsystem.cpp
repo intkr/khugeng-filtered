@@ -147,11 +147,9 @@ void UGuidanceNetworkTestSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 #if PLATFORM_WINDOWS && WITH_EDITOR
 	if (InWorld.GetNetMode() == NM_DedicatedServer || ActiveHarness.IsValid())
 	{
-		UE_LOG(LogTemp, Log, TEXT("fuck"));
 		return;
 	}
 
-	StartServer();
 	FParse::Value(FCommandLine::Get(), TEXT("GuidanceTestPort="), Port);
 	if (Port < 1 || Port > 65535)
 	{
@@ -333,7 +331,7 @@ void UGuidanceNetworkTestSubsystem::HandleReply(FGuidanceTelemetryReply Reply, d
 	const FString Snapshot = FGuidanceResponseDebugDisplay::FormatSnapshot(Result);
 	FGuidanceResponseDebugDisplay::Show(Snapshot);
 	UE_LOG(LogGuidanceNetworkTest, Display, TEXT("%s"), *Snapshot.Replace(TEXT("\n"), TEXT(" | ")));
-	if (!bDuplicateAttempted)
+	if (bExitAfterSmokeTest && !bDuplicateAttempted)
 	{
 		bDuplicateAttempted = true;
 		bDuplicatePending = true;
@@ -346,6 +344,24 @@ void UGuidanceNetworkTestSubsystem::HandleReply(FGuidanceTelemetryReply Reply, d
 
 void UGuidanceNetworkTestSubsystem::SendSample(double Now)
 {
+	if (!bExitAfterSmokeTest)
+	{
+		if (PendingLiveBody.IsEmpty()) return;
+		if (SessionId != PendingLiveSessionId)
+		{
+			SessionId = PendingLiveSessionId;
+			Processor.BeginSession(SessionId);
+		}
+		const int64 Sequence = PendingLiveSequence;
+		FString Body = MoveTemp(PendingLiveBody);
+		PendingLiveBody.Reset();
+		PendingRequest = Async(EAsyncExecution::ThreadPool,
+			[TestPort = Port, Id = SessionId, Sequence, Body = MoveTemp(Body)]() mutable
+			{
+				return SendLoopbackRequest(TestPort, TEXT("/v1/telemetry"), MoveTemp(Body), MoveTemp(Id), Sequence);
+			});
+		return;
+	}
 	const APlayerController* Controller = GetWorld()->GetFirstPlayerController();
 	const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
 	if (!Pawn)
@@ -369,28 +385,16 @@ void UGuidanceNetworkTestSubsystem::SendSample(double Now)
 }
 
 
-void UGuidanceNetworkTestSubsystem::SendSample(const FString& Sample)
-{
-	const int64 Sequence = bDuplicatePending ? NextSequence - 1 : NextSequence++;
-	// quick fix because slop
-	FString Prefix = FString::Printf(
-		TEXT("{\"session_id\":\"%s\",\"sequence\":%lld,"),
-		*SessionId, static_cast<long long>(Sequence)
-	);
-
-	FString Body = Prefix + Sample;
-	if (!bDuplicateAttempted)
-	{
-		DuplicateBody = Sample;
-	}
-
-	const double Now = FPlatformTime::Seconds();
-	NextAction = Now + SampleInterval2;
-	PendingRequest = Async(EAsyncExecution::ThreadPool,
-		[TestPort = Port, Id = SessionId, Sequence, Body = MoveTemp(Body)]() mutable
-		{
-			return SendLoopbackRequest(TestPort, TEXT("/v1/telemetry"), MoveTemp(Body), MoveTemp(Id), Sequence);
-		});
-}
-
 #endif
+
+void UGuidanceNetworkTestSubsystem::SendSample(const FString& Sample, const FString& SampleSessionId, int64 SampleSequence)
+{
+#if PLATFORM_WINDOWS && WITH_EDITOR
+	if (Phase == EPhase::Stopped || bExitAfterSmokeTest) return;
+	// Never overwrite an in-flight future. Slow servers receive the latest frame;
+	// CSV keeps all samples and sequence gaps make transport omissions visible.
+	PendingLiveBody = Sample;
+	PendingLiveSessionId = SampleSessionId;
+	PendingLiveSequence = SampleSequence;
+#endif
+}

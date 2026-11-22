@@ -13,6 +13,9 @@
 #include "QuestJournalSubsystem.h"
 #include "QuestGiverActor.h"
 #include "EngineUtils.h"
+#include "PlayerTelemetrySubsystem.h"
+#include "Engine/GameInstance.h"
+#include "Components/SphereComponent.h"
 
 AQuestActor::AQuestActor()
 {
@@ -23,7 +26,7 @@ void AQuestActor::BeginPlay()
 {
 	Super::BeginPlay();
 
-	for (AQuestObjectiveActor* Objective : Objectives)
+	for (AQuestObjectiveActor* Objective : GetConfiguredObjectives())
 	{
 		if (!IsValid(Objective))
 		{
@@ -54,6 +57,7 @@ void AQuestActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 			Journal->NotifyQuestRemoved(this);
 	}
 	GetWorldTimerManager().ClearTimer(DirectionRetryTimer);
+	GetWorldTimerManager().ClearTimer(ScenarioRouteTimer);
 	if (CompassWidget)
 	{
 		CompassWidget->RemoveFromParent();
@@ -78,6 +82,11 @@ void AQuestActor::StartQuest()
 		}
 	}
 
+	FText ScenarioError;
+	if (!ValidateScenario(ScenarioError))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Scenario invalid: %s"), *ScenarioError.ToString()); return;
+	}
 	BuildObjectiveSequence();
 	bQuestActive = true;
 	CurrentObjectiveIndex = 0;
@@ -109,6 +118,7 @@ void AQuestActor::CompleteQuest()
 	}
 
 	GetWorldTimerManager().ClearTimer(DirectionRetryTimer);
+	GetWorldTimerManager().ClearTimer(ScenarioRouteTimer);
 	CurrentObjectiveDirection = FText::GetEmpty();
 	bQuestActive = false;
 	bQuestCompleted = true;
@@ -122,6 +132,7 @@ void AQuestActor::CompleteQuest()
 
 void AQuestActor::ResetQuest()
 {
+	if (bQuestActive) RecordScenarioEvent(TEXT("scenario_aborted"));
 	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
 		Journal->NotifyQuestRemoved(this);
 	for (AQuestObjectiveActor* Objective : SelectedObjectives)
@@ -141,6 +152,7 @@ void AQuestActor::ResetQuest()
 	}
 
 	GetWorldTimerManager().ClearTimer(DirectionRetryTimer);
+	GetWorldTimerManager().ClearTimer(ScenarioRouteTimer);
 	CurrentObjectiveDirection = FText::GetEmpty();
 	bQuestActive = false;
 	bQuestCompleted = false;
@@ -162,6 +174,7 @@ void AQuestActor::HandleObjectiveCompleted(AQuestObjectiveActor* CompletedObject
 
 	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
 		Journal->RecordEvent(TEXT("objective_completed"), this);
+	RecordScenarioEvent(TEXT("scenario_step_completed"));
 	++CurrentObjectiveIndex;
 	if (!SelectedObjectives.IsValidIndex(CurrentObjectiveIndex))
 	{
@@ -175,7 +188,17 @@ void AQuestActor::HandleObjectiveCompleted(AQuestObjectiveActor* CompletedObject
 void AQuestActor::BuildObjectiveSequence()
 {
 	SelectedObjectives.Reset();
-	for (AQuestObjectiveActor* Objective : Objectives)
+	if (bUseScenarioSteps)
+	{
+		for (const FQuestScenarioStep& Step : ScenarioSteps)
+		{
+			Step.Objective->OnObjectiveCompleted.AddUniqueDynamic(this, &AQuestActor::HandleObjectiveCompleted);
+			Step.Objective->ResetObjective();
+			SelectedObjectives.Add(Step.Objective);
+		}
+		return;
+	}
+	for (AQuestObjectiveActor* Objective : GetConfiguredObjectives())
 	{
 		if (!IsValid(Objective))
 		{
@@ -212,6 +235,7 @@ void AQuestActor::BuildObjectiveSequence()
 void AQuestActor::ActivateCurrentObjective()
 {
 	GetWorldTimerManager().ClearTimer(DirectionRetryTimer);
+	GetWorldTimerManager().ClearTimer(ScenarioRouteTimer);
 	CurrentObjectiveDirection = FText::GetEmpty();
 	AQuestObjectiveActor* CurrentObjective = GetCurrentObjective();
 	if (!IsValid(CurrentObjective))
@@ -232,11 +256,20 @@ void AQuestActor::ActivateCurrentObjective()
 	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
 		Journal->NotifyObjectiveChanged(this);
 
+	CurrentWaypointIndex = 0;
+	bAwaitingScenarioDeparture = false;
+	RecordScenarioEvent(TEXT("scenario_step_started"));
 	const bool bDirectionReady = CaptureObjectiveDirection();
 
 	// Enabling collision can immediately complete an overlapping objective. Do not
 	// overwrite the next objective's telemetry or broadcast a stale objective afterwards.
-	CurrentObjective->SetObjectiveActive(true);
+	if (const FQuestScenarioStep* Step = GetCurrentScenarioStep())
+	{
+		CurrentObjective->ResetObjective();
+		if (Step->Waypoints.IsEmpty()) EnableScenarioDestination();
+		else GetWorldTimerManager().SetTimer(ScenarioRouteTimer, this, &AQuestActor::PollScenarioRoute, .1f, true);
+	}
+	else CurrentObjective->SetObjectiveActive(true);
 	if (bQuestActive && GetCurrentObjective() == CurrentObjective)
 	{
 		if (bDirectionReady)
@@ -348,10 +381,141 @@ FText AQuestActor::GetCurrentObjectiveInstruction() const
 	{
 		return NSLOCTEXT("QuestDirection", "NoObjective", "목표 없음");
 	}
+	if (const FQuestScenarioStep* Step = GetCurrentScenarioStep())
+	{
+		FText Instruction = Step->Instruction;
+		if (Instruction.IsEmpty())
+		{
+			switch (Step->Condition)
+			{
+			case EQuestScenarioCondition::IntentionalExploration:
+				Instruction = NSLOCTEXT("Scenario", "Explore", "주변의 관심 있는 장소를 둘러본 뒤 목적지로 이동하세요."); break;
+			case EQuestScenarioCondition::Wayfinding:
+				Instruction = NSLOCTEXT("Scenario", "Wayfind", "목적지로 가는 길을 스스로 찾아보세요. 길을 잃었다고 느끼는 동안 Backspace로 기록해 주세요."); break;
+			default: Instruction = NSLOCTEXT("Scenario", "Direct", "목적지를 향해 가능한 직접적인 경로로 이동하세요."); break;
+			}
+		}
+		const FText Finish = bAwaitingScenarioDeparture
+			? NSLOCTEXT("Scenario", "Depart", "\n현재 목표 영역을 벗어난 뒤 다시 방문해 주세요.")
+			: Step->bManualCompletion && CurrentWaypointIndex >= Step->Waypoints.Num()
+			? NSLOCTEXT("Scenario", "Finish", "\n관찰을 마치면 [F6]을 누르세요.") : FText::GetEmpty();
+		return FText::Format(NSLOCTEXT("Scenario", "Instruction", "{0}\n{1}{2}"), Objective->ObjectiveName, Instruction, Finish);
+	}
 	if (CurrentObjectiveDirection.IsEmpty())
 	{
 		return Objective->ObjectiveName;
 	}
 	return FText::Format(NSLOCTEXT("QuestDirection", "Instruction", "{0}\n목표 시작 위치 기준 방향: {1}"),
 		Objective->ObjectiveName, CurrentObjectiveDirection);
+}
+
+TArray<AQuestObjectiveActor*> AQuestActor::GetConfiguredObjectives() const
+{
+	TArray<AQuestObjectiveActor*> Result;
+	if (bUseScenarioSteps) { for (const FQuestScenarioStep& S : ScenarioSteps) if (IsValid(S.Objective)) Result.AddUnique(S.Objective); }
+	else { for (AQuestObjectiveActor* O : Objectives) Result.Add(O); }
+	return Result;
+}
+
+bool AQuestActor::ValidateScenario(FText& Reason) const
+{
+	if (!bUseScenarioSteps) return true;
+	TSet<FName> Ids;
+	if (ScenarioSteps.IsEmpty()) { Reason = FText::FromString(TEXT("시나리오 단계를 추가하세요.")); return false; }
+	for (const FQuestScenarioStep& S : ScenarioSteps)
+	{
+		if (!IsValid(S.Objective) || S.Objective->GetWorld() != GetWorld() || S.ScenarioId.IsNone() || Ids.Contains(S.ScenarioId))
+		{
+			Reason = FText::FromString(TEXT("각 단계에 같은 레벨의 목표와 중복되지 않는 Scenario ID가 필요합니다.")); return false;
+		}
+		Ids.Add(S.ScenarioId);
+		if (!S.bManualCompletion && !S.Objective->bCompleteOnPlayerOverlap)
+		{
+			Reason = FText::FromString(TEXT("자동 완료 단계는 목표의 Complete On Player Overlap을 켜야 합니다.")); return false;
+		}
+		for (AActor* Point : S.Waypoints) if (!IsValid(Point) || Point->GetWorld() != GetWorld())
+		{
+			Reason = FText::FromString(TEXT("시나리오 경유점이 비어 있거나 다른 레벨에 있습니다.")); return false;
+		}
+	}
+	return true;
+}
+
+const FQuestScenarioStep* AQuestActor::GetCurrentScenarioStep() const
+{
+	return bUseScenarioSteps && bQuestActive && ScenarioSteps.IsValidIndex(CurrentObjectiveIndex) ? &ScenarioSteps[CurrentObjectiveIndex] : nullptr;
+}
+FString AQuestActor::GetCurrentScenarioId() const
+{
+	const FQuestScenarioStep* S = GetCurrentScenarioStep(); return S ? S->ScenarioId.ToString() : FString();
+}
+FString AQuestActor::GetCurrentScenarioCondition() const
+{
+	const FQuestScenarioStep* S = GetCurrentScenarioStep(); return S ? QuestScenarioConditionId(S->Condition) : FString();
+}
+FString AQuestActor::GetCurrentScenarioPhase() const
+{
+	const FQuestScenarioStep* S = GetCurrentScenarioStep();
+	return !S ? FString() : (bAwaitingScenarioDeparture ? TEXT("awaiting_departure") : (CurrentWaypointIndex < S->Waypoints.Num() ? TEXT("waypoints") : (S->bManualCompletion ? TEXT("manual_exploration") : TEXT("destination"))));
+}
+void AQuestActor::RecordScenarioEvent(const FString& Event)
+{
+	if (!bUseScenarioSteps) return;
+	if (UQuestJournalSubsystem* J = GetWorld()->GetSubsystem<UQuestJournalSubsystem>()) J->RecordEvent(Event, this);
+	if (GetGameInstance()) if (UPlayerTelemetrySubsystem* T = GetGameInstance()->GetSubsystem<UPlayerTelemetrySubsystem>())
+		T->RecordLabelEvent(Event, FString::Printf(TEXT("%s:waypoint_%d"), *GetCurrentScenarioId(), CurrentWaypointIndex), this);
+}
+void AQuestActor::PollScenarioRoute()
+{
+	const FQuestScenarioStep* S = GetCurrentScenarioStep();
+	if (!S) { GetWorldTimerManager().ClearTimer(ScenarioRouteTimer); return; }
+	APawn* Player = UGameplayStatics::GetPlayerPawn(this,0);
+	if (Player && bAwaitingScenarioDeparture)
+	{
+		const USphereComponent* Sphere = GetCurrentObjective()->CompletionSphere;
+		if (FVector::Dist(Player->GetActorLocation(), Sphere->GetComponentLocation()) > Sphere->GetScaledSphereRadius() + 100.f)
+		{
+			bAwaitingScenarioDeparture = false;
+			GetWorldTimerManager().ClearTimer(ScenarioRouteTimer);
+			RecordScenarioEvent(TEXT("scenario_departed"));
+			GetCurrentObjective()->SetObjectiveActive(true);
+		}
+		return;
+	}
+	if (!Player || !S->Waypoints.IsValidIndex(CurrentWaypointIndex)) return;
+	AActor* Point = S->Waypoints[CurrentWaypointIndex];
+	if (!IsValid(Point)) return; // Do not silently skip a missing research waypoint.
+	if (FVector::Dist(Player->GetActorLocation(), Point->GetActorLocation()) <= FMath::Max(25.f,S->WaypointRadiusCm))
+	{
+		RecordScenarioEvent(TEXT("scenario_waypoint_reached")); ++CurrentWaypointIndex;
+		if (CurrentWaypointIndex >= S->Waypoints.Num())
+		{
+			GetWorldTimerManager().ClearTimer(ScenarioRouteTimer);
+			RecordScenarioEvent(TEXT("scenario_route_completed")); EnableScenarioDestination();
+		}
+	}
+}
+void AQuestActor::EnableScenarioDestination()
+{
+	const FQuestScenarioStep* S = GetCurrentScenarioStep();
+	if (!S || !IsValid(GetCurrentObjective())) return;
+	if (!S->bManualCompletion)
+	{
+		const APawn* Player = UGameplayStatics::GetPlayerPawn(this,0);
+		const USphereComponent* Sphere = GetCurrentObjective()->CompletionSphere;
+		// Repeated landmarks must not auto-complete the next trial while the player
+		// is still standing inside the previous trial's arrival volume.
+		if (S->Waypoints.IsEmpty() && Player && FVector::Dist(Player->GetActorLocation(), Sphere->GetComponentLocation()) <= Sphere->GetScaledSphereRadius() + 100.f)
+		{
+			bAwaitingScenarioDeparture = true;
+			GetWorldTimerManager().SetTimer(ScenarioRouteTimer, this, &AQuestActor::PollScenarioRoute, .1f, true);
+		}
+		else GetCurrentObjective()->SetObjectiveActive(true);
+	}
+}
+bool AQuestActor::CompleteManualScenarioStep()
+{
+	const FQuestScenarioStep* S = GetCurrentScenarioStep();
+	if (!S || !S->bManualCompletion || CurrentWaypointIndex < S->Waypoints.Num()) return false;
+	HandleObjectiveCompleted(GetCurrentObjective()); return true;
 }
