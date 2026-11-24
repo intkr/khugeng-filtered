@@ -96,6 +96,11 @@ public:
 	FString GetRecordingError() const { return RecordingError; }
 	UFUNCTION(BlueprintPure, Category="Telemetry|Labels")
 	FString GetLostTelemetryFilePath() const { return LostCsvFilePath; }
+	/** Latest recorded CSV sample for the active network transport. This recorder never sends HTTP. */
+	FString GetLatestTelemetryJson() const
+	{
+		return bSessionActive && RecordingWorld.Get() == GetWorld() ? LatestTelemetryJson : FString();
+	}
 	void RecordLabelEvent(const FString& Event, const FString& Reason = FString(), AQuestActor* ContextQuest = nullptr);
 
 	/** Companion event CSV uses the same session clock. */
@@ -106,7 +111,6 @@ public:
 private:
 	void RecordSample();
 	bool AppendBuffer(FString& Buffer, const FString& Path);
-	void SendSampleToNetwork(const FString& Sample);
 	void FlushPendingRows();
 	FVector ResolveObjectiveLocation(bool& bOutHasObjective) const;
 	double ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn);
@@ -116,6 +120,7 @@ private:
 	TWeakObjectPtr<ATelemetryControlActor> ControlActor;
 	TWeakObjectPtr<UWorld> RecordingWorld;
 	FString SessionId, LostCsvFilePath, LabelEventsFilePath, PendingLostRows, PendingLabelRows, RecordingError, CurrentRegionId;
+	FString LatestTelemetryJson;
 	FString CachedNavStatus = TEXT("no_objective");
 	FVector CachedNavGoal = FVector::ZeroVector;
 	bool bHasCachedNavGoal = false, bLostRecording = false;

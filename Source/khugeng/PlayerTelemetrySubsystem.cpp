@@ -20,7 +20,6 @@
 #include "Misc/Paths.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
-#include "GuidanceResponse/Testing/GuidanceNetworkTestSubsystem.h"
 
 void UPlayerTelemetrySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -142,6 +141,7 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 	RecordingError.Reset();
 	RecordingWorld = GetWorld();
 	bLostRecording = false; LostSegmentCounter = 0; NextSequence = 0;
+	LatestTelemetryJson.Reset();
 	LastFlushSeconds = FPlatformTime::Seconds();
 	bSessionActive = true;
 	SampleAccumulator = 0.0f;
@@ -167,6 +167,7 @@ void UPlayerTelemetrySubsystem::StopTelemetrySession()
 	}
 	FlushPendingRows();
 	bSessionActive = false;
+	LatestTelemetryJson.Reset();
 	UE_LOG(LogTemp, Log, TEXT("Telemetry: session stopped: %s"), *CsvFilePath);
 }
 
@@ -272,7 +273,7 @@ void UPlayerTelemetrySubsystem::RecordSample()
 	const FString Row = Sample.ToCsvRow();
 	PendingRows += Row;
 	if (bLostRecording) PendingLostRows += Row;
-	SendSampleToNetwork(Sample.ToJson());
+	LatestTelemetryJson = Sample.ToJson();
 }
 
 void UPlayerTelemetrySubsystem::RecordQuestEvent(const FString& EventName, const FString& QuestId,
@@ -288,23 +289,6 @@ void UPlayerTelemetrySubsystem::RecordQuestEvent(const FString& EventName, const
 		*EscapeCsv(EventName), *EscapeCsv(QuestId), *EscapeCsv(QuestType), *EscapeCsv(ObjectiveId),
 		*EscapeCsv(NPCId), *EscapeCsv(TrackedQuestId), *EscapeCsv(ActiveQuestIds), *EscapeCsv(ActivityContext),
 		Location.X, Location.Y, Location.Z);
-}
-
-void UPlayerTelemetrySubsystem::SendSampleToNetwork(const FString& Sample)
-{
-	UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
-
-	UGuidanceNetworkTestSubsystem* Subsystem = World->GetSubsystem<UGuidanceNetworkTestSubsystem>();
-	if (!Subsystem)
-	{
-		return;
-	}
-
-	Subsystem->SendSample(Sample, SessionId, NextSequence - 1);
 }
 
 double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn)
