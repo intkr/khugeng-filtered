@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "LinearMovementGuidance.h"
+#include "StreetlightGuidance.h"
 
 #include "GuidanceSubsystem.generated.h"
 
@@ -16,8 +17,27 @@ class AStreetlightGuidance;
 class ALinearMovementGuidance;
 class AQuestActor;
 class AQuestObjectiveActor;
+class UGuidanceNetworkHandler;
 
 struct FGuidanceTickResponse;
+
+USTRUCT(BlueprintType)
+struct FStreetlightGuidanceMetaParameters // name sucks ass
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool LimitLightsPerRequest = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 MaxLightsPerRequest = 5;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float GuideLifetime = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float AnimationDelay = 1.0f;
+};
 
 UCLASS()
 class KHUGENG_API UGuidanceSubsystem : public UWorldSubsystem
@@ -25,9 +45,9 @@ class KHUGENG_API UGuidanceSubsystem : public UWorldSubsystem
 	GENERATED_BODY()
 
 public:
-	UGuidanceSubsystem();
-
+	void Initialize(FSubsystemCollectionBase& Collection) override;
 	void OnWorldBeginPlay(UWorld& InWorld) override;
+	virtual void Deinitialize() override;
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Load Spawnpoints for Streetlight Guidance"))
 	void LoadStreetlightSpawnpoints(const TArray<USplineComponent*>& Splines, const TArray<FVector>& Locations);
@@ -35,11 +55,10 @@ public:
 	void LoadGuidanceClasses(const TArray<TSubclassOf<ALinearMovementGuidance>>& BirdTypes, const TArray<TSubclassOf<ACharacter>>& NPCTypes);
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Connect To Quest Actor"))
 	void ConnectToQuestActor(AQuestActor* Actor);
-
-	// Spawns a guidance Actor.
-	// An optional parameter to specify a desired type of guidance may be added in the future
-	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Randomly Provide Environmental Guidance"))
-	void ProvideGuidance(FVector Location, FVector Destination);
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Streetlight Parameters"))
+	void SetStreetlightParameters(FStreetlightGuidanceParameters Parameters, FStreetlightGuidanceMetaParameters MetaParameters);
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Streetlight Parameters"))
+	void SetGuidanceAttributes(EGuidanceType Type, FGuidanceAttributes Attribute);
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Provide Environmental Guidance (Birds)"))
 	void ProvideBirdGuidance(FVector Location, FVector Destination, FLinearMovementGuidanceParameters Parameters);
@@ -53,9 +72,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Get Current Objective Location"))
 	FVector GetObjectiveLocation() const;
 
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Start Python Server"))
+	void StartPythonServer();
+
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Stop Python Server"))
+	void StopPythonServer();
+
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Send Sample to Python Server"))
+	void SendSampleToPythonServer();
+
+	UFUNCTION()
 	void HandleGuideResponse(const FGuidanceTickResponse& Response);
 
 private:
+	bool IsObjectiveValid() const;
 	bool IsObjectiveWithinProximity(FVector Location, float ObjectiveRadiusMultiplier = 2.0f) const;
 	float GetObjectiveRadius() const;
 
@@ -70,6 +100,12 @@ private:
 	FVector GetPlayerLocation() const;
 	void UpdateLastGuideTime();
 
+	void InitializePythonServer();
+	FString GeneratePostContent();
+
+	void ProvideGuidance(FVector Location, FVector Destination, EGuidanceType Type);
+	EGuidanceType ChooseType(const FGuidanceTickResponse& Response);
+
 	UPROPERTY()
 	TObjectPtr<UStreetlightGraph> StreetlightGraph;
 
@@ -82,15 +118,27 @@ private:
 	UPROPERTY()
 	TObjectPtr<AQuestActor> QuestActor;
 
+	UPROPERTY()
+	TObjectPtr<UGuidanceNetworkHandler> NetworkHandler;
+
 	// arbitrary light parameters
-	const int32 MaxLightsPerRequest = 5;
-	const float LightLifetime = 10.0f;
-	const float LightAnimationDelay = 1.0f;
+	UPROPERTY()
+	FStreetlightGuidanceParameters LightParameters = FStreetlightGuidanceParameters();
+
+	UPROPERTY()
+	FStreetlightGuidanceMetaParameters LightMetaParameters = FStreetlightGuidanceMetaParameters();
 	
 	// npc parameters
 	const double SearchDistance = 1200.0;
 
-	// Preserve the response throttle used before the master merge.
+	// network properties
+	FTimerHandle SampleHandle;
+	float SampleFrequency = 2.0f;
+
+	// response parameters
 	const double MinimumGuideInterval = 10.0;
 	double LastGuideTime = 0.0;
+
+	UPROPERTY()
+	TMap<EGuidanceType, FGuidanceAttributes> Attributes;
 };

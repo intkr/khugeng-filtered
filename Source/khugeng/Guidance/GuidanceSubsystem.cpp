@@ -5,6 +5,7 @@
 
 #include "NavigationSystem.h"
 #include "AIController.h"
+#include "Kismet/GameplayStatics.h"
 
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
@@ -12,7 +13,6 @@
 #include "Components/SplineComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
-#include "GuidanceResponse/GuidanceTelemetryTypes.h"
 
 #include "GuidanceUtils.h"
 #include "StreetlightGuidance.h"
@@ -21,17 +21,55 @@
 
 #include "QuestActor.h"
 #include "QuestObjectiveActor.h"
+#include "PlayerTelemetrySubsystem.h"
+#include "Engine/GameInstance.h"
+
+#include "GuidanceNetworkHandler.h"
 
 DEFINE_LOG_CATEGORY(LogGuidance);
 
-UGuidanceSubsystem::UGuidanceSubsystem()
+void UGuidanceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
-    StreetlightGraph = CreateDefaultSubobject<UStreetlightGraph>(TEXT("StreetlightGraph"));
+    StreetlightGraph = NewObject<UStreetlightGraph>(this);
+    NetworkHandler = NewObject<UGuidanceNetworkHandler>(this);
+
+    NetworkHandler->GuianceResponseReceived.AddDynamic(this, &UGuidanceSubsystem::HandleGuideResponse);
 }
 
 void UGuidanceSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
     Super::OnWorldBeginPlay(InWorld);
+    
+    InitializePythonServer();
+
+    // absolutely arbitrary with no baseline idk
+    SetGuidanceAttributes(EGuidanceType::Streetlight, FGuidanceAttributes(0.6, 15000));
+    SetGuidanceAttributes(EGuidanceType::Bird, FGuidanceAttributes(0.3, 20000));
+    SetGuidanceAttributes(EGuidanceType::NPC, FGuidanceAttributes(0.5, 8000));
+}
+
+void UGuidanceSubsystem::InitializePythonServer()
+{
+    NetworkHandler->StartServer();
+
+    FTimerManager& TimerManager = GetWorld()->GetTimerManager();
+    TimerManager.SetTimer(
+        SampleHandle,
+        this,
+        &UGuidanceSubsystem::SendSampleToPythonServer,
+        1.0f / SampleFrequency,
+        true
+    );
+}
+
+void UGuidanceSubsystem::Deinitialize()
+{
+    Super::Deinitialize();
+
+    NetworkHandler->StopServer();
+
+    FTimerManager& TimerManager = GetWorld()->GetTimerManager();
+    TimerManager.ClearTimer(SampleHandle);
 }
 
 void UGuidanceSubsystem::LoadStreetlightSpawnpoints(const TArray<USplineComponent*>& Splines, const TArray<FVector>& Locations)
@@ -54,10 +92,31 @@ void UGuidanceSubsystem::ConnectToQuestActor(AQuestActor* Actor)
     QuestActor = Actor;
 }
 
-void UGuidanceSubsystem::ProvideGuidance(FVector Location, FVector Destination)
+void UGuidanceSubsystem::SetStreetlightParameters(FStreetlightGuidanceParameters Parameters, FStreetlightGuidanceMetaParameters MetaParameters)
 {
-    ProvideBirdGuidance(Location, Destination, FLinearMovementGuidanceParameters());
-    ProvideLightGuidance(Location, Destination);
+    LightParameters = Parameters;
+    LightMetaParameters = MetaParameters;
+}
+
+void UGuidanceSubsystem::SetGuidanceAttributes(EGuidanceType Type, FGuidanceAttributes Attribute)
+{
+    Attributes.Emplace(Type, Attribute);
+}
+
+void UGuidanceSubsystem::ProvideGuidance(FVector Location, FVector Destination, EGuidanceType Type)
+{
+    switch (Type)
+    {
+    case EGuidanceType::Streetlight:
+        ProvideLightGuidance(Location, Destination);
+        break;
+    case EGuidanceType::Bird:
+        ProvideBirdGuidance(Location, Destination, FLinearMovementGuidanceParameters());
+        break;
+    case EGuidanceType::NPC:
+        ProvideNPCGuidance(Location, Destination, GetObjectiveRadius());
+        break;
+    }
 }
 
 void UGuidanceSubsystem::ProvideBirdGuidance(FVector Location, FVector Destination, FLinearMovementGuidanceParameters Parameters)
@@ -131,9 +190,14 @@ void UGuidanceSubsystem::ProvideNPCGuidance(FVector Location, FVector Destinatio
     OrderActorToMove(Actor, Destination, DestinationRadius);
 }
 
+bool UGuidanceSubsystem::IsObjectiveValid() const
+{
+    return IsValid(QuestActor) && IsValid(QuestActor->GetCurrentObjective());
+}
+
 bool UGuidanceSubsystem::IsObjectiveWithinProximity(FVector Location, float ObjectiveRadiusMultiplier) const
 {
-    if (!IsValid(QuestActor) || !IsValid(QuestActor->GetCurrentObjective()))
+    if (!IsObjectiveValid())
     {
         return false;
     }
@@ -145,24 +209,22 @@ bool UGuidanceSubsystem::IsObjectiveWithinProximity(FVector Location, float Obje
 
 FVector UGuidanceSubsystem::GetObjectiveLocation() const
 {
-    if (!IsValid(QuestActor))
+    if (!IsObjectiveValid())
     {
         return FVector();
     }
 
-    AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
-    return IsValid(Objective) ? Objective->GetActorLocation() : FVector::ZeroVector;
+    return QuestActor->GetCurrentObjective()->GetActorLocation();
 }
 
 float UGuidanceSubsystem::GetObjectiveRadius() const
 {
-    if (!IsValid(QuestActor))
+    if (!IsObjectiveValid() || !IsValid(QuestActor->GetCurrentObjective()->CompletionSphere))
     {
         return 0.0f;
     }
 
-    AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
-    return IsValid(Objective) && Objective->CompletionSphere ? Objective->CompletionSphere->GetScaledSphereRadius() : 0.0f;
+    return QuestActor->GetCurrentObjective()->CompletionSphere->GetScaledSphereRadius();
 }
 
 void UGuidanceSubsystem::SpawnStreetlights(TArray<FVector>& SpawnLocations, FVector Offset) const
@@ -172,14 +234,19 @@ void UGuidanceSubsystem::SpawnStreetlights(TArray<FVector>& SpawnLocations, FVec
     FRotator Rotation = FRotator();
 
     AStreetlightGuidance* Streetlight;
-    int32 Count = std::min(SpawnLocations.Num(), MaxLightsPerRequest);
+    int32 Count = SpawnLocations.Num();
+    if (LightMetaParameters.LimitLightsPerRequest)
+    {
+        Count = std::min(SpawnLocations.Num(), LightMetaParameters.MaxLightsPerRequest);
+    }
     for (int32 Index = 0; Index < Count; Index++)
     {
         FVector Location = SpawnLocations[Index] + Offset;
         Streetlight = GetWorld()->SpawnActor<AStreetlightGuidance>(AStreetlightGuidance::StaticClass(), Location, Rotation, Parameters);
         if (Streetlight)
         {
-            Streetlight->InitializeLight(LightLifetime, LightAnimationDelay * (float)Index);
+            Streetlight->InitializeLight(LightMetaParameters.GuideLifetime, LightMetaParameters.AnimationDelay * (float)Index);
+            Streetlight->InitializeLightParameters(LightParameters);
         }
     }
 }
@@ -243,12 +310,53 @@ void UGuidanceSubsystem::OrderActorToMove(ACharacter* Actor, FVector Destination
     Controller->MoveToLocation(Destination, Radius);
 }
 
+void UGuidanceSubsystem::StartPythonServer()
+{
+    if (!GetWorld())
+    {
+        return;
+    }
+
+    NetworkHandler->StartServer();
+}
+
+void UGuidanceSubsystem::StopPythonServer()
+{
+    NetworkHandler->StopServer();
+}
+
+void UGuidanceSubsystem::SendSampleToPythonServer()
+{
+    if (!NetworkHandler->IsServerValid() || !GetWorld())
+    {
+        return;
+    }
+
+    const FString Content = GeneratePostContent();
+    if (!Content.IsEmpty()) NetworkHandler->PostToServer(Content);
+}
+
+FString UGuidanceSubsystem::GeneratePostContent()
+{
+    // The recorder owns the timestamp, sequence, objective and navigation result.
+    // Keep master's transport/timer while sending exactly the recorded sample.
+    UGameInstance* Instance = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
+    const UPlayerTelemetrySubsystem* Telemetry = Instance
+        ? Instance->GetSubsystem<UPlayerTelemetrySubsystem>() : nullptr;
+    return Telemetry ? Telemetry->GetLatestTelemetryJson() : FString();
+}
+
 FVector UGuidanceSubsystem::GetPlayerLocation() const
 {
-    const UWorld* World = GetWorld();
-    const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+    const APlayerController* Controller = GetWorld()->GetFirstPlayerController();
     const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
-    return IsValid(Pawn) ? Pawn->GetActorLocation() : FVector::ZeroVector;
+    if (!Pawn)
+    {
+        UE_LOG(LogGuidance, Warning, TEXT("Player pawn not found"));
+        return FVector();
+    }
+
+    return Pawn->GetActorLocation();
 }
 
 void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Response)
@@ -258,27 +366,61 @@ void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Respon
         return;
     }
 
-    // Restore the existing network response -> NPC guidance integration.
-    ProvideNPCGuidance(GetPlayerLocation(), GetObjectiveLocation(), GetObjectiveRadius());
+    ProvideGuidance(GetPlayerLocation(), GetObjectiveLocation(), ChooseType(Response));
     UpdateLastGuideTime();
 }
 
 bool UGuidanceSubsystem::CanHandleResponse(const FGuidanceTickResponse& Response)
 {
-    const UWorld* World = GetWorld();
-    const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
-    const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
-    // During free exploration or after completion there is no destination to guide toward.
-    if (!World || !IsValid(Pawn) || !IsValid(QuestActor) || !QuestActor->bQuestActive
-        || !IsValid(QuestActor->GetCurrentObjective()))
+    if (!Response.Lostness.bIsLost)
     {
         return false;
     }
-    if (Response.Lostness.LostScore < 0.6)
+
+    double Time = GetWorld()->GetTimeSeconds();
+    if (Time - LastGuideTime < MinimumGuideInterval)
     {
         return false;
     }
-    return World->GetTimeSeconds() - LastGuideTime >= MinimumGuideInterval;
+
+    return true;
+}
+
+EGuidanceType UGuidanceSubsystem::ChooseType(const FGuidanceTickResponse& Response)
+{
+    TArray<TPair<EGuidanceType, double>> Weights;
+
+    double Distance = (GetObjectiveLocation() - GetPlayerLocation()).Length();
+    double Score = Response.Lostness.LostScore;
+    double Sum = 0.0;
+    for (const auto& [Type, Attribute] : Attributes)
+    {
+        // best match will have lowest weight here
+        double Weight = FMath::Loge(FMath::Abs(Distance - Attribute.IdealDistance) + 1.0) * FMath::Abs(Score - Attribute.IdealLostScore);
+        Weights.Emplace(Type, Weight);
+
+        Sum += Weight;
+    }
+
+    // normalize and make the best match have the largest weight
+    for (auto& [Type, Weight] : Weights)
+    {
+        Weight = 1.0 - Weight / Sum;
+    }
+
+    double RandomValue = double(FMath::FRand());
+    int32 Index = 0;
+    for (int32 i = 0; i < Weights.Num() - 1; i++)
+    {
+        RandomValue -= Weights[i].Value;
+
+        if (RandomValue <= 0.0)
+        {
+            break;
+        }
+    }
+
+    return Weights[Index].Key;
 }
 
 void UGuidanceSubsystem::UpdateLastGuideTime()
