@@ -39,7 +39,7 @@ def telemetry(frame: TelemetryFrame):
         return s.last_response.model_copy(update={"accepted": False})
     s.add(frame)
     intent = s.update_intent(predictor) if INTENT_SOURCE == "model" else s.intent()   # B
-    lost = s.lostness.update(frame, intent, s.detour)                                 # C
+    lost = s.lostness.update(frame, intent)                                           # C
     return s.make_response(frame.sequence, intent, lost)
 
 def _require_external():

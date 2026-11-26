@@ -90,7 +90,7 @@ class LostnessOut(BaseModel):
     lost_score: float = 0.0
     is_lost: bool = False
     in_grace_period: bool = False
-    reason: str | None = None                # "exploring" | "detour" | "grace_period" | "warming_up" | "evaluated"
+    reason: str | None = None                # "exploring" | "grace_period" | "warming_up" | "evaluated"
 
 class TickResponse(BaseModel):
     accepted: bool

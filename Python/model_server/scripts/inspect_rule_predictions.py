@@ -71,8 +71,8 @@ def report(name: str, preds: list[tuple[float, str]]):
               f"{statistics.median(durs):.0f} / max {max(durs):.0f} / 합 {sum(durs):.0f} "
               f"({100 * sum(durs) / total:.1f}%)")
     for l, s, e, n in rs:
-        if l == "INTENTIONAL_DETOUR":
-            print(f"    DETOUR {s:8.1f}s ~ {e:8.1f}s ({n * DT:.0f}s)")
+        if l == "EXPLORING":
+            print(f"    EXPLORING {s:8.1f}s ~ {e:8.1f}s ({n * DT:.0f}s)")
 
 
 def main():
@@ -97,8 +97,8 @@ def main():
             all_preds.append(preds)
         if len(files) > 1:                       # 참가자 합계 (파일 경계에서 run을 잇지 않도록 따로 센 뒤 합침)
             print(f"\n== {pid} 합계: 파일 {len(files)}개, "
-                  f"{sum(len(p) for p in all_preds) * DT:.0f}s, DETOUR 구간 "
-                  f"{sum(1 for p in all_preds for l, *_ in runs(p) if l == 'INTENTIONAL_DETOUR')}개")
+                  f"{sum(len(p) for p in all_preds) * DT:.0f}s, EXPLORING 구간 "
+                  f"{sum(1 for p in all_preds for l, *_ in runs(p) if l == 'EXPLORING')}개")
     if not found:
         sys.exit(1)
 

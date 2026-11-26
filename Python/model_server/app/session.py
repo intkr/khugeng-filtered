@@ -1,4 +1,8 @@
 # 세션별 상태 관리 (sliding window, 현재 Intent, goal_epoch, 마지막 sequence)
+# mode: COMMITTED = Goal을 향해 진행 중, EXPLORING = Goal 없음 또는 의도적 배회.
+# goal_id는 배회(EXPLORING) 중에도 유지하는 기준 Goal이다. 피처(other_poi_approach_rate 등)가
+# 이 Goal을 기준으로 계산되므로, 지우면 배회 대상 POI가 candidate_goal이 되어 Goal을 빼앗는다.
+# 외부(응답, Lostness 라이브러리)에는 EXPLORING이면 goal_id=None으로 내보낸다.
 # 모든 상태는 메모리에만 보관한다.
 
 from . import features
@@ -14,7 +18,6 @@ class Session:
         self.mode = "EXPLORING"
         self.goal_id: str | None = None
         self.goal_epoch = 0
-        self.detour = False                          # INTENTIONAL_DETOUR: COMMITTED 유지, C만 끔
         self.last_response: TickResponse | None = None
         self.last_external_sequence = -1             # external 모드에서 마지막으로 반영한 based_on_sequence
         self.lostness = LostnessEngine(session_id)
@@ -23,7 +26,8 @@ class Session:
         self._intent_model = None                    # 이 세션 전용 인스턴스 (규칙 기반의 디바운스 상태 보관)
 
     def intent(self) -> IntentOut:
-        return IntentOut(mode=self.mode, goal_id=self.goal_id, goal_epoch=self.goal_epoch)
+        goal_id = self.goal_id if self.mode == "COMMITTED" else None
+        return IntentOut(mode=self.mode, goal_id=goal_id, goal_epoch=self.goal_epoch)
 
     def add(self, frame: TelemetryFrame):
         self.last_sequence = frame.sequence
@@ -41,14 +45,15 @@ class Session:
             self._intent_src = predictor
             for_session = getattr(predictor, "for_session", None)
             self._intent_model = for_session() if for_session else predictor
-        label = self._intent_model.predict(self.current_features())
-        if label == "GOAL_PROGRESS":
-            self.detour = False
+        mode = self._intent_model.predict(self.current_features())
+        if mode == "COMMITTED":
             candidate = features.candidate_goal(self.window)
             if candidate is not None and candidate != self.goal_id:
                 self.change_goal(candidate)
-        elif label == "INTENTIONAL_DETOUR":
-            self.detour = self.goal_id is not None   # Goal이 없으면 그대로 EXPLORING
+            elif self.goal_id is not None:           # 배회 후 같은 Goal로 복귀: epoch·goal_ctx 유지
+                self.mode = "COMMITTED"              # (Lostness는 Goal 재진입으로 보고 grace부터 다시 시작)
+        elif mode == "EXPLORING":
+            self.mode = "EXPLORING"                  # 기준 Goal은 유지
         else:
             raise ValueError(f"알 수 없는 Intent 라벨: {label!r}")
         return self.intent()
@@ -58,7 +63,6 @@ class Session:
         self.goal_epoch = epoch if epoch is not None else self.goal_epoch + 1
         self.goal_id = goal_id
         self.mode = "COMMITTED" if goal_id else "EXPLORING"
-        self.detour = False
         if (reset := getattr(self._intent_model, "reset", None)) is not None:
             reset()                                  # 규칙 기반 디바운스 카운터 초기화
         self.window = self.window[-1:]               # 기존 window 폐기, 현재 frame부터 다시 쌓음
@@ -101,7 +105,7 @@ class Session:
             "session_id": self.session_id,
             "last_sequence": self.last_sequence,
             "intent": self.intent().model_dump(),
-            "detour": self.detour,
+            "reference_goal_id": self.goal_id,        # EXPLORING 중에도 유지되는 기준 Goal
             "window_frames": len(self.window),
             "window_span_sec": self.window[-1].timestamp - self.window[0].timestamp if self.window else 0.0,
             "last_response": self.last_response.model_dump() if self.last_response else None,

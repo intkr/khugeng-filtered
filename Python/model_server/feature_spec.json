@@ -23,5 +23,5 @@
     "region_change_count",
     "other_poi_approach_rate"
   ],
-  "labels": ["GOAL_PROGRESS", "INTENTIONAL_DETOUR"]
+  "labels": ["COMMITTED", "EXPLORING"]
 }
