@@ -103,6 +103,57 @@ void UGuidanceSubsystem::SetGuidanceAttributes(EGuidanceType Type, FGuidanceAttr
     Attributes.Emplace(Type, Attribute);
 }
 
+void UGuidanceSubsystem::SetGuidanceSpawnMode(EGuidanceSpawnMode Mode)
+{
+    DisableSpawnMode(SpawnMode);
+    SpawnMode = Mode;
+    EnableSpawnMode(SpawnMode);
+}
+
+void UGuidanceSubsystem::DisableSpawnMode(EGuidanceSpawnMode Mode)
+{
+    switch (Mode)
+    {
+    case EGuidanceSpawnMode::Randomized:
+        FTimerManager& TimerManager = GetWorld()->GetTimerManager();
+        FTimerManagerTimerParameters Parameters;
+        Parameters.bLoop = true;
+        TimerManager.ClearTimer(RandomizedGuidanceHandle);
+        break;
+    }
+}
+
+void UGuidanceSubsystem::EnableSpawnMode(EGuidanceSpawnMode Mode)
+{
+    switch (Mode)
+    {
+    case EGuidanceSpawnMode::Randomized:
+        SetRandomSpawnTimer();
+        break;
+    }
+}
+
+void UGuidanceSubsystem::SetRandomSpawnTimer()
+{
+    FTimerManager& TimerManager = GetWorld()->GetTimerManager();
+    FTimerManagerTimerParameters Parameters;
+    Parameters.bLoop = true;
+    TimerManager.SetTimer(
+        RandomizedGuidanceHandle,
+        this,
+        &UGuidanceSubsystem::DecideGuidanceSpawnByRandom,
+        RandomSpawnInterval,
+        Parameters
+    );
+}
+
+void UGuidanceSubsystem::SetRandomizedSpawnParameters(float SpawnChance, float SpawnInterval)
+{
+    RandomSpawnChance = SpawnChance;
+    RandomSpawnInterval = SpawnInterval;
+    SetRandomSpawnTimer();
+}
+
 void UGuidanceSubsystem::ProvideGuidance(FVector Location, FVector Destination, EGuidanceType Type)
 {
     switch (Type)
@@ -361,6 +412,8 @@ FVector UGuidanceSubsystem::GetPlayerLocation() const
 
 void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Response)
 {
+    LogResponse(Response);
+
     if (!CanHandleResponse(Response))
     {
         return;
@@ -370,8 +423,25 @@ void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Respon
     UpdateLastGuideTime();
 }
 
+void UGuidanceSubsystem::LogResponse(const FGuidanceTickResponse& Response)
+{
+    double Time = GetWorld()->GetTimeSeconds();
+    if (Time - LastResponseLogTime < MinimumResponseLogInterval)
+    {
+        return;
+    }
+
+    UE_LOG(LogGuidance, Log, TEXT("mode: %s, lost: %s, score: %f"), *UEnum::GetValueAsString(Response.Intent.Mode), (Response.Lostness.bIsLost ? TEXT("true") : TEXT("false")), Response.Lostness.LostScore);
+    LastResponseLogTime = Time;
+}
+
 bool UGuidanceSubsystem::CanHandleResponse(const FGuidanceTickResponse& Response)
 {
+    if (SpawnMode != EGuidanceSpawnMode::ScoreBased)
+    {
+        return false;
+    }
+
     if (!Response.Lostness.bIsLost)
     {
         return false;
@@ -426,4 +496,29 @@ EGuidanceType UGuidanceSubsystem::ChooseType(const FGuidanceTickResponse& Respon
 void UGuidanceSubsystem::UpdateLastGuideTime()
 {
     LastGuideTime = GetWorld()->GetTimeSeconds();
+}
+
+
+void UGuidanceSubsystem::DecideGuidanceSpawnByRandom()
+{
+    if (SpawnMode != EGuidanceSpawnMode::Randomized)
+    {
+        return;
+    }
+
+    if (!IsObjectiveValid())
+    {
+        return;
+    }
+
+    float RandomValue = FMath::FRand();
+    if (RandomValue <= RandomSpawnChance)
+    {
+        UE_LOG(LogGuidance, Log, TEXT("%.5f/%.5f, RNG hit"), RandomValue, RandomSpawnChance);
+
+        // random selection due to not having lost score info
+        // TODO: could change ChooseType() parameters so it can be called here idk
+        EGuidanceType Type = (EGuidanceType)FMath::RandRange(0, 2);
+        ProvideGuidance(GetPlayerLocation(), GetObjectiveLocation(), Type);
+    }
 }

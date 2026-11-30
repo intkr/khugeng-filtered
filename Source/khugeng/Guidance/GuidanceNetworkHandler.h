@@ -65,6 +65,7 @@ private:
 	FProcHandle ServerHandle;
 	FTimerHandle ReadyHandle;
 
+	const int32 MaximumConnectionAttempts = 20;
 	int32 RemainingAttempts;
 	EServerStatus ServerStatus;
 	int32 ServerPort = 8008;

@@ -34,7 +34,6 @@ void AStreetlightGuidance::InitializeLightParameters(FStreetlightGuidanceParamet
 void AStreetlightGuidance::StartTimers(float Duration, float Delay, float AnimationDuration)
 {
 	double Seconds = UGameplayStatics::GetTimeSeconds(this);
-	UE_LOG(LogGuidance, Log, TEXT("Starting timers at %.1fs - Duration = %.1f, Delay = %.1f."), Seconds, Duration, Delay);
 
 	FTimerManager& TimerManager = GetWorldTimerManager();
 
@@ -43,9 +42,9 @@ void AStreetlightGuidance::StartTimers(float Duration, float Delay, float Animat
 		};
 
 
-	SetTimerOrCall(IntroAnimationTimerHandle, ToTFunction<AStreetlightGuidance>(this, &AStreetlightGuidance::PlayIntroAnimation), Delay);
-	SetTimerOrCall(OutroAnimationTimerHandle, ToTFunction<AStreetlightGuidance>(this, &AStreetlightGuidance::PlayOutroAnimation), Delay + Duration - AnimationDuration);
-	SetTimerOrCall(LifetimeTimerHandle, ToTFunction<AStreetlightGuidance>(this, &AStreetlightGuidance::DestroySelf), Delay + Duration);
+	SetTimerOrCall(IntroAnimationTimerHandle, [this]() { PlayIntroAnimation(); }, Delay);
+	SetTimerOrCall(OutroAnimationTimerHandle, [this]() { PlayOutroAnimation(); }, Delay + Duration - AnimationDuration);
+	SetTimerOrCall(LifetimeTimerHandle, [this]() { DestroySelf(); }, Delay + Duration);
 }
 
 float AStreetlightGuidance::GetAnimationDuration(float Lifetime)
@@ -73,18 +72,15 @@ void AStreetlightGuidance::OnTimelineFloat(float Value)
 
 void AStreetlightGuidance::PlayIntroAnimation()
 {
-	UE_LOG(LogGuidance, Log, TEXT("Playing intro animation at %.1fs."), UGameplayStatics::GetTimeSeconds(this));
 	Timeline->PlayFromStart();
 }
 
 void AStreetlightGuidance::PlayOutroAnimation()
 {
-	UE_LOG(LogGuidance, Log, TEXT("Playing outro animation at %.1fs."), UGameplayStatics::GetTimeSeconds(this));
 	Timeline->ReverseFromEnd();
 }
 
 void AStreetlightGuidance::DestroySelf()
 {
-	UE_LOG(LogGuidance, Log, TEXT("Destroying self at %.1fs."), UGameplayStatics::GetTimeSeconds(this));
 	Destroy();
 }

@@ -29,7 +29,7 @@ void UGuidanceNetworkHandler::StartServer()
 void UGuidanceNetworkHandler::WaitUntilServerIsReady()
 {
 	ServerStatus = EServerStatus::Waiting;
-	RemainingAttempts = 5;
+	RemainingAttempts = MaximumConnectionAttempts;
 
 	FTimerManager& TimerManager = GetWorld()->GetTimerManager();
 	FTimerManagerTimerParameters Parameters;

@@ -21,6 +21,13 @@ class UGuidanceNetworkHandler;
 
 struct FGuidanceTickResponse;
 
+UENUM(BlueprintType)
+enum EGuidanceSpawnMode : uint8
+{
+	ScoreBased,
+	Randomized
+};
+
 USTRUCT(BlueprintType)
 struct FStreetlightGuidanceMetaParameters // name sucks ass
 {
@@ -59,13 +66,15 @@ public:
 	void SetStreetlightParameters(FStreetlightGuidanceParameters Parameters, FStreetlightGuidanceMetaParameters MetaParameters);
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Streetlight Parameters"))
 	void SetGuidanceAttributes(EGuidanceType Type, FGuidanceAttributes Attribute);
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Guidance Spawn Mode"))
+	void SetGuidanceSpawnMode(EGuidanceSpawnMode Mode);
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Randomized Spawn Parameters"))
+	void SetRandomizedSpawnParameters(float SpawnChance, float SpawnInterval);
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Provide Environmental Guidance (Birds)"))
 	void ProvideBirdGuidance(FVector Location, FVector Destination, FLinearMovementGuidanceParameters Parameters);
-
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Provide Environmental Guidance (Streetlights)"))
 	void ProvideLightGuidance(FVector Location, FVector Destination, FVector Offset = FVector(0.0, 0.0, 359.0));
-
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Provide Environmental Guidance (NPC)"))
 	void ProvideNPCGuidance(FVector Location, FVector Destination, double DestinationRadius);
 
@@ -74,10 +83,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Start Python Server"))
 	void StartPythonServer();
-
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Stop Python Server"))
 	void StopPythonServer();
-
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Send Sample to Python Server"))
 	void SendSampleToPythonServer();
 
@@ -85,6 +92,10 @@ public:
 	void HandleGuideResponse(const FGuidanceTickResponse& Response);
 
 private:
+	void DisableSpawnMode(EGuidanceSpawnMode Mode);
+	void EnableSpawnMode(EGuidanceSpawnMode Mode);
+	void SetRandomSpawnTimer();
+
 	bool IsObjectiveValid() const;
 	bool IsObjectiveWithinProximity(FVector Location, float ObjectiveRadiusMultiplier = 2.0f) const;
 	float GetObjectiveRadius() const;
@@ -96,9 +107,12 @@ private:
 	FVector GetHalfHeight(TSubclassOf<ACharacter> Character) const;
 	void OrderActorToMove(ACharacter* Actor, FVector Destination, double Radius);
 
+	void LogResponse(const FGuidanceTickResponse& Response);
 	bool CanHandleResponse(const FGuidanceTickResponse& Response);
 	FVector GetPlayerLocation() const;
 	void UpdateLastGuideTime();
+
+	void DecideGuidanceSpawnByRandom();
 
 	void InitializePythonServer();
 	FString GeneratePostContent();
@@ -137,8 +151,24 @@ private:
 
 	// response parameters
 	const double MinimumGuideInterval = 10.0;
+	const double MinimumResponseLogInterval = 0.5;
 	double LastGuideTime = 0.0;
+	double LastResponseLogTime = 0.0;
+
+	// randomized guidance stuff
+	FTimerHandle RandomizedGuidanceHandle;
+	/*
+	0.1%
+	-> 50% chance of success for ~700 attempts
+	   25% chance of success for ~300 attempts
+
+	expected mean with a 0.25s interval is about 4 minutes
+	*/
+	float RandomSpawnChance = 0.001f;
+	float RandomSpawnInterval = 0.25f;
 
 	UPROPERTY()
 	TMap<EGuidanceType, FGuidanceAttributes> Attributes;
+
+	EGuidanceSpawnMode SpawnMode = EGuidanceSpawnMode::ScoreBased;
 };

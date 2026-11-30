@@ -27,13 +27,12 @@ void ALinearMovementGuidance::InitializeGuide(float Duration, FLinearMovementGui
 void ALinearMovementGuidance::StartTimers(float Duration, float AnimationDuration)
 {
 	double Seconds = UGameplayStatics::GetTimeSeconds(this);
-	UE_LOG(LogGuidance, Log, TEXT("Starting linear guidance timers at %.1fs - Duration = %.1f."), Seconds, Duration);
 
 	FTimerManager& TimerManager = GetWorldTimerManager();
 
 	PlayIntroAnimation();
-	SetTimerOrCall(FadeOutTimerHandle, ToTFunction<ALinearMovementGuidance>(this, &ALinearMovementGuidance::PlayOutroAnimation), Duration - AnimationDuration);
-	SetTimerOrCall(LifetimeTimerHandle, ToTFunction<ALinearMovementGuidance>(this, &ALinearMovementGuidance::DestroySelf), Duration);
+	SetTimerOrCall(FadeOutTimerHandle, [this]() { PlayOutroAnimation(); }, Duration - AnimationDuration);
+	SetTimerOrCall(LifetimeTimerHandle, [this]() { DestroySelf(); }, Duration);
 
 	PlayMovementAnimation();
 }
@@ -57,19 +56,16 @@ void ALinearMovementGuidance::SetupFadeAnimation(float Duration)
 
 void ALinearMovementGuidance::PlayIntroAnimation()
 {
-	UE_LOG(LogGuidance, Log, TEXT("Playing intro animation at %.1fs."), UGameplayStatics::GetTimeSeconds(this));
 	FadeTimeline->PlayFromStart();
 }
 
 void ALinearMovementGuidance::PlayOutroAnimation()
 {
-	UE_LOG(LogGuidance, Log, TEXT("Playing outro animation at %.1fs."), UGameplayStatics::GetTimeSeconds(this));
 	FadeTimeline->ReverseFromEnd();
 }
 
 void ALinearMovementGuidance::DestroySelf()
 {
-	UE_LOG(LogGuidance, Log, TEXT("Destroying self at %.1fs."), UGameplayStatics::GetTimeSeconds(this));
 	Destroy();
 }
 
@@ -104,7 +100,6 @@ void ALinearMovementGuidance::SetupMovement(float Duration, double Speed)
 
 void ALinearMovementGuidance::PlayMovementAnimation()
 {
-	UE_LOG(LogGuidance, Log, TEXT("Playing movement animation at %.1fs."), UGameplayStatics::GetTimeSeconds(this));
 	MovementTimeline->PlayFromStart();
 }
 
