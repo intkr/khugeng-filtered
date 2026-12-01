@@ -5,6 +5,7 @@
 #include "TelemetryControlWidget.generated.h"
 
 class UTextBlock;
+class UBorder;
 
 /** Recording controls built in C++; works without changes to level Blueprints. */
 UCLASS()
@@ -19,4 +20,9 @@ private:
 	UFUNCTION() void FinishRecording();
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> StatusText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ToggleText;
+	UPROPERTY(Transient) TObjectPtr<UBorder> RecordingPanel;
+	UPROPERTY(Transient) TObjectPtr<UBorder> SelfReportPanel;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> SelfReportText;
+	UPROPERTY(Transient) TObjectPtr<UBorder> CompletionPanel;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> CompletionText;
 };

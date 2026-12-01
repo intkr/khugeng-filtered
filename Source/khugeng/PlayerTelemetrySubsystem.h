@@ -108,12 +108,23 @@ public:
 		const FString& QuestType, const FString& ObjectiveId, const FString& NPCId,
 		const FString& TrackedQuestId, const FString& ActiveQuestIds, const FString& ActivityContext);
 
+	/** Participant self-report only; independent from the model's lostness prediction. */
+	UFUNCTION(BlueprintCallable, Category="Telemetry|SelfReport")
+	void ToggleSelfReportedLost();
+	UFUNCTION(BlueprintCallable, Category="Telemetry|SelfReport")
+	void SetSelfReportedLost(bool bLost);
+	UFUNCTION(BlueprintPure, Category="Telemetry|SelfReport")
+	bool IsSelfReportedLost() const { return bSelfReportedLost; }
+	FText GetSelfReportStatusText() const;
+
 private:
+	bool bSelfReportedLost = false;
+	double LastSelfReportChangeSeconds = -1;
 	void RecordSample();
 	void SendSampleToNetwork(const FString& Sample);
 	bool FlushPendingRows();
 	bool WriteSessionMetadata(const FString& Status);
-	void RecordControlEvent(const FString& EventName);
+	void RecordControlEvent(const FString& EventName, const FString& Context = TEXT("recording_control"));
 	void UpdateRecordingControls();
 	FVector ResolveObjectiveLocation(bool& bOutHasObjective) const;
 	double ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn);

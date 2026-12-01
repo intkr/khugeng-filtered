@@ -95,6 +95,8 @@ void AQuestApproachCharacter::UpdateApproach()
 	}
 	if (HasOpenDialogue(GetWorld())) { AI->StopMovement(); return; }
 	const APawn* Player = TargetPlayer.Get();
+	GetCharacterMovement()->MaxWalkSpeed = FMath::Max(Spawner->RunSpeed,
+		FMath::Min(Spawner->CatchUpSpeed, static_cast<float>(Player->GetVelocity().Size2D()) + 120.f));
 	const FVector Forward = (Player->GetController() ? Player->GetController()->GetControlRotation().Vector() : Player->GetActorForwardVector()).GetSafeNormal2D();
 	const FVector ToNPC = (VisualNPC->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D();
 	if (FVector::Dist(VisualNPC->GetActorLocation(), Player->GetActorLocation()) <= VisualNPC->InteractionDistance * .85f
@@ -146,9 +148,22 @@ AQuestEncounterSpawner::AQuestEncounterSpawner()
 
 bool AQuestEncounterSpawner::CanScheduleEncounter() const
 {
-	return bEnabled && !bEncounterResolved && IsValid(NPCDefinition) && NPCDefinition->bEncounterTemplate
-		&& IsValid(NPCDefinition->QuestToOffer) && !NPCDefinition->QuestToOffer->bQuestActive && !NPCDefinition->QuestToOffer->bQuestCompleted
-		&& (!RequiredMainQuest || (IsValid(RequiredMainQuest) && RequiredMainQuest->bQuestActive));
+	return GetEligibilityIssue().IsEmpty();
+}
+
+FString AQuestEncounterSpawner::GetEligibilityIssue() const
+{
+	if (!bEnabled) return TEXT("Encounter is disabled.");
+	if (bEncounterResolved) return TEXT("Encounter has already been presented.");
+	if (!IsValid(NPCDefinition) || !NPCDefinition->bEncounterTemplate) return TEXT("Assign an NPC with Encounter Template enabled.");
+	if (!IsValid(NPCDefinition->QuestToOffer)) return TEXT("NPC definition has no quest to offer.");
+	if (NPCDefinition->QuestToOffer->bQuestActive || NPCDefinition->QuestToOffer->bQuestCompleted) return TEXT("Side quest already accepted or completed.");
+	if (bRequireSpecificMainQuest)
+		return IsValid(RequiredMainQuest) && RequiredMainQuest->QuestType == EQuestType::Main && RequiredMainQuest->bQuestActive
+			? FString() : TEXT("Waiting for the specified main quest to be accepted.");
+	for (TActorIterator<AQuestActor> It(GetWorld()); It; ++It)
+		if (It->QuestType == EQuestType::Main && It->bQuestActive) return FString();
+	return TEXT("Waiting for any main quest to be accepted.");
 }
 
 void AQuestEncounterSpawner::BeginPlay()
@@ -180,11 +195,20 @@ void AQuestEncounterSpawner::MarkPresented()
 void AQuestEncounterSpawner::CheckEncounter()
 {
 	if (ActiveEncounter.IsValid()) return;
-	if (!CanScheduleEncounter()) { SpawnAt = -1; return; }
+	const FString Issue = GetEligibilityIssue();
+	if (!Issue.IsEmpty())
+	{
+		if (LastIssue != Issue) UE_LOG(LogTemp, Log, TEXT("%s: %s"), *GetName(), *Issue);
+		LastIssue = Issue;
+		SpawnAt = -1;
+		return;
+	}
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (SpawnAt < 0)
 	{
+		LastIssue.Reset();
 		SpawnAt = Now + Random.FRandRange(FMath::Max(1.f, MinimumDelay), FMath::Max(FMath::Max(1.f, MinimumDelay), MaximumDelay));
+		RecordEncounterEvent(TEXT("encounter_scheduled"));
 		return;
 	}
 	if (Now < SpawnAt || HasOpenDialogue(GetWorld())) return;
@@ -193,7 +217,12 @@ void AQuestEncounterSpawner::CheckEncounter()
 	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	APawn* Player = PC ? PC->GetPawn() : nullptr;
 	if (Player && SpawnEncounter(Player)) SpawnAt = -1;
-	else SpawnAt = Now + 10.f;
+	else
+	{
+		UE_LOG(LogTemp, Log, TEXT("%s: %s"), *GetName(), *LastIssue);
+		RecordEncounterEvent(TEXT("encounter_spawn_deferred"));
+		SpawnAt = Now + 10.f;
+	}
 }
 
 bool AQuestEncounterSpawner::SpawnEncounter(APawn* Player)

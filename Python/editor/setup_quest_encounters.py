@@ -78,6 +78,7 @@ if APPLY:
         spawner.set_actor_label("QE_RANDOM_SIDE_03")
     spawner.set_editor_property("npc_definition", definition)
     spawner.set_editor_property("required_main_quest", main_npcs[2].get_editor_property("quest_to_offer"))
+    spawner.set_editor_property("require_specific_main_quest", False)
     spawner.set_editor_property("minimum_delay", 20.0)
     spawner.set_editor_property("maximum_delay", 45.0)
     spawner.set_editor_property("random_seed", 3401)

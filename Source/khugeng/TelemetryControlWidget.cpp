@@ -1,5 +1,7 @@
 #include "TelemetryControlWidget.h"
 #include "PlayerTelemetrySubsystem.h"
+#include "QuestJournalSubsystem.h"
+#include "Engine/World.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -17,6 +19,7 @@ bool UTelemetryControlWidget::Initialize()
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
 	WidgetTree->RootWidget = Canvas;
 	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>();
+	RecordingPanel = Panel;
 	Panel->SetBrushColor(FLinearColor(.02f, .03f, .05f, .9f));
 	Panel->SetPadding(FMargin(14.f));
 	UCanvasPanelSlot* PanelSlot = Canvas->AddChildToCanvas(Panel);
@@ -50,6 +53,35 @@ bool UTelemetryControlWidget::Initialize()
 	Finish->SetContent(FinishText);
 	Finish->OnClicked.AddDynamic(this, &UTelemetryControlWidget::FinishRecording);
 	Box->AddChildToVerticalBox(Finish);
+	auto MakeBanner = [&](float Y, int32 FontSize, UBorder*& OutPanel, UTextBlock*& OutText)
+	{
+		OutPanel = WidgetTree->ConstructWidget<UBorder>();
+		OutPanel->SetPadding(FMargin(24.f, 16.f));
+		UCanvasPanelSlot* Slot = Canvas->AddChildToCanvas(OutPanel);
+		Slot->SetAnchors(FAnchors(.5f, Y));
+		Slot->SetAlignment(FVector2D(.5f, .5f));
+		Slot->SetPosition(FVector2D::ZeroVector);
+		Slot->SetAutoSize(true);
+		OutText = MakeText();
+		FSlateFontInfo Font = OutText->GetFont();
+		Font.Size = FontSize;
+		OutText->SetFont(Font);
+		OutText->SetJustification(ETextJustify::Center);
+		OutText->SetAutoWrapText(false);
+		OutText->SetWrapTextAt(520.f);
+		OutText->SetShadowOffset(FVector2D(1.f, 2.f));
+		OutText->SetShadowColorAndOpacity(FLinearColor::Black);
+		OutPanel->SetContent(OutText);
+		OutPanel->SetVisibility(ESlateVisibility::Collapsed);
+	};
+	UBorder* LostPanel; UTextBlock* LostText;
+	MakeBanner(.18f, 24, LostPanel, LostText);
+	SelfReportPanel = LostPanel; SelfReportText = LostText;
+	UBorder* ClearPanel; UTextBlock* ClearText;
+	MakeBanner(.5f, 30, ClearPanel, ClearText);
+	CompletionPanel = ClearPanel; CompletionText = ClearText;
+	CompletionPanel->SetBrushColor(FLinearColor(.025f, .09f, .06f, .96f));
+	CompletionText->SetColorAndOpacity(FSlateColor(FLinearColor(.65f, 1.f, .65f)));
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	return true;
 }
@@ -60,6 +92,16 @@ void UTelemetryControlWidget::NativeTick(const FGeometry& Geometry, float DeltaT
 	const UGameInstance* GI = GetGameInstance();
 	const UPlayerTelemetrySubsystem* Recorder = GI ? GI->GetSubsystem<UPlayerTelemetrySubsystem>() : nullptr;
 	if (!Recorder || !StatusText || !ToggleText) return;
+	RecordingPanel->SetVisibility(Recorder->bShowRecordingControls ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	const FText LostMessage = Recorder->GetSelfReportStatusText();
+	SelfReportPanel->SetVisibility(LostMessage.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	SelfReportText->SetText(LostMessage);
+	SelfReportPanel->SetBrushColor(Recorder->IsSelfReportedLost() ? FLinearColor(.32f, .035f, .02f, .96f) : FLinearColor(.025f, .12f, .06f, .96f));
+	SelfReportText->SetColorAndOpacity(FSlateColor(Recorder->IsSelfReportedLost() ? FLinearColor(1.f, .85f, .45f) : FLinearColor(.65f, 1.f, .65f)));
+	UQuestJournalSubsystem* Journal = GetWorld() ? GetWorld()->GetSubsystem<UQuestJournalSubsystem>() : nullptr;
+	const FText Completed = Journal ? Journal->GetCompletionNotice() : FText::GetEmpty();
+	CompletionPanel->SetVisibility(Completed.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	CompletionText->SetText(Completed);
 	StatusText->SetText(Recorder->GetRecordingStatusText());
 	StatusText->SetColorAndOpacity(FSlateColor(Recorder->HasTelemetrySaveError() ? FLinearColor(1.f,.35f,.3f)
 		: Recorder->IsTelemetrySessionActive() ? FLinearColor(.4f,1.f,.65f) : FLinearColor(1.f,.85f,.4f)));

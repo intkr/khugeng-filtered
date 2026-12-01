@@ -43,7 +43,10 @@ public:
 	AQuestEncounterSpawner();
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Encounter")
 	TObjectPtr<AQuestGiverActor> NPCDefinition;
-	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Encounter")
+	/** Default: requests may arrive during any accepted main quest. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Encounter")
+	bool bRequireSpecificMainQuest = false;
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Encounter", meta=(EditCondition="bRequireSpecificMainQuest"))
 	TObjectPtr<AQuestActor> RequiredMainQuest;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Encounter")
 	bool bEnabled = true;
@@ -57,6 +60,9 @@ public:
 	float SpawnMaximumDistance = 1600.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter", meta=(ClampMin="100", Units="cm/s"))
 	float RunSpeed = 420.f;
+	/** Cap for matching a moving player; stationary approach still uses RunSpeed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter", meta=(ClampMin="100", Units="cm/s"))
+	float CatchUpSpeed = 720.f;
 	/** Record this seed with the trial to reproduce the random schedule and spawn candidates. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter")
 	int32 RandomSeed = 3401;
@@ -65,6 +71,7 @@ public:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Encounter")
 	FString LastIssue;
 	bool CanScheduleEncounter() const;
+	FString GetEligibilityIssue() const;
 	void MarkPresented();
 	void RecordEncounterEvent(const FString& EventName) const;
 protected:

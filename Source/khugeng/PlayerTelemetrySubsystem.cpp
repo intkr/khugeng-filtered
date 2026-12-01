@@ -152,6 +152,8 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 	PendingQuestEventRows.Reset();
 	bSessionActive = true;
 	bSessionPaused = false;
+	bSelfReportedLost = false;
+	LastSelfReportChangeSeconds = -1;
 	bAutoStartSuppressed = true;
 	SampleCount = 0;
 	QuestEventCount = 0;
@@ -175,6 +177,7 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 void UPlayerTelemetrySubsystem::StopTelemetrySession()
 {
 	bAutoStartSuppressed = true;
+	if (bSelfReportedLost) SetSelfReportedLost(false);
 	if (bSessionActive || bSessionPaused) RecordControlEvent(TEXT("recording_stopped"));
 	bSessionActive = false;
 	bSessionPaused = false;
@@ -229,26 +232,57 @@ FText UPlayerTelemetrySubsystem::GetRecordingStatusText() const
 void UPlayerTelemetrySubsystem::UpdateRecordingControls()
 {
 	APlayerController* PC = UGameplayStatics::GetPlayerController(GetWorld(), 0);
-	if (!PC || !PC->IsLocalController()) return;
-	if (bShowRecordingControls && (!RecordingControls || RecordingControls->GetWorld() != GetWorld()))
+	if (!PC || !PC->IsLocalController() || !PC->GetLocalPlayer()) return;
+	if (!RecordingControls || RecordingControls->GetWorld() != GetWorld())
 	{
 		if (RecordingControls) RecordingControls->RemoveFromParent();
 		RecordingControls = CreateWidget<UTelemetryControlWidget>(PC);
 		if (RecordingControls) RecordingControls->AddToPlayerScreen(100);
 	}
-	if (RecordingControls) RecordingControls->SetVisibility(bShowRecordingControls ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	if (PC->WasInputKeyJustPressed(EKeys::BackSpace)) ToggleSelfReportedLost();
 	if (PC->WasInputKeyJustPressed(EKeys::Insert)) ToggleTelemetryRecording();
 	if (PC->WasInputKeyJustPressed(EKeys::F6)) StopTelemetrySession();
 }
 
-void UPlayerTelemetrySubsystem::RecordControlEvent(const FString& EventName)
+void UPlayerTelemetrySubsystem::ToggleSelfReportedLost()
+{
+	SetSelfReportedLost(!bSelfReportedLost);
+}
+
+void UPlayerTelemetrySubsystem::SetSelfReportedLost(bool bLost)
+{
+	if (bSelfReportedLost == bLost) return;
+	bSelfReportedLost = bLost;
+	LastSelfReportChangeSeconds = FPlatformTime::Seconds();
+	// Preserve explicit labels even during a sampling pause, but never append to a closed session.
+	if (bSessionActive || bSessionPaused)
+	{
+		RecordControlEvent(bLost ? TEXT("lost_self_report_started") : TEXT("lost_self_report_ended"), TEXT("self_report"));
+		const bool bFlushed = FlushPendingRows();
+		bSaveError = !WriteSessionMetadata(bSessionPaused ? TEXT("paused") : TEXT("recording")) || !bFlushed;
+	}
+}
+
+FText UPlayerTelemetrySubsystem::GetSelfReportStatusText() const
+{
+	if (bSelfReportedLost)
+	{
+		if (bSessionPaused) return NSLOCTEXT("Telemetry", "LostPaused", "길 잃음 표시 중 · 기록 일시정지\nBackspace · 표시 해제");
+		if (!bSessionActive) return NSLOCTEXT("Telemetry", "LostNotRecording", "길 잃음 표시 중 · 기록 꺼짐\nBackspace · 표시 해제");
+		return NSLOCTEXT("Telemetry", "LostActive", "길 잃음 표시 중\nBackspace · 표시 해제");
+	}
+	return LastSelfReportChangeSeconds >= 0 && FPlatformTime::Seconds() - LastSelfReportChangeSeconds < 2.5
+		? NSLOCTEXT("Telemetry", "LostCleared", "길 잃음 표시 해제") : FText::GetEmpty();
+}
+
+void UPlayerTelemetrySubsystem::RecordControlEvent(const FString& EventName, const FString& Context)
 {
 	if (QuestEventsFilePath.IsEmpty()) return;
 	const APawn* Player = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
 	const FVector Location = Player ? Player->GetActorLocation() : FVector::ZeroVector;
-	PendingQuestEventRows += FString::Printf(TEXT("%s,%.3f,%s,,,,,,,recording_control,%.3f,%.3f,%.3f\n"),
+	PendingQuestEventRows += FString::Printf(TEXT("%s,%.3f,%s,,,,,,,%s,%.3f,%.3f,%.3f\n"),
 		*FDateTime::UtcNow().ToIso8601(), FPlatformTime::Seconds() - SessionStartSeconds,
-		*EscapeCsv(EventName), Location.X, Location.Y, Location.Z);
+		*EscapeCsv(EventName), *EscapeCsv(Context), Location.X, Location.Y, Location.Z);
 	++QuestEventCount;
 }
 

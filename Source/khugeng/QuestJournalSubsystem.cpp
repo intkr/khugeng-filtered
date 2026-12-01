@@ -115,6 +115,8 @@ void UQuestJournalSubsystem::NotifyObjectiveChanged(AQuestActor* Quest)
 
 void UQuestJournalSubsystem::NotifyQuestCompleted(AQuestActor* Quest)
 {
+	if (!IsValid(Quest)) return;
+	CompletionNotices.Add(FText::FromString(Quest->GetTelemetryQuestName()));
 	RecordEvent(TEXT("quest_completed"), Quest);
 	ActiveQuests.Remove(Quest);
 	if (TrackedQuest == Quest)
@@ -132,6 +134,19 @@ void UQuestJournalSubsystem::NotifyQuestCompleted(AQuestActor* Quest)
 		}
 	}
 	OnJournalChanged.Broadcast();
+}
+
+FText UQuestJournalSubsystem::GetCompletionNotice()
+{
+	const double Now = FPlatformTime::Seconds();
+	if (!CompletionNotices.IsEmpty() && CompletionNoticeUntil >= 0 && Now >= CompletionNoticeUntil)
+	{
+		CompletionNotices.RemoveAt(0);
+		CompletionNoticeUntil = -1;
+	}
+	if (CompletionNotices.IsEmpty()) return FText::GetEmpty();
+	if (CompletionNoticeUntil < 0) CompletionNoticeUntil = Now + 3.5;
+	return FText::Format(NSLOCTEXT("QuestJournal", "MissionComplete", "미션 클리어!\n{0}"), CompletionNotices[0]);
 }
 
 void UQuestJournalSubsystem::NotifyQuestRemoved(AQuestActor* Quest)

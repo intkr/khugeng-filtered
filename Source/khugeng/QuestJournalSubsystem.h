@@ -46,6 +46,8 @@ public:
 	void NotifyQuestStarted(AQuestActor* Quest);
 	void NotifyObjectiveChanged(AQuestActor* Quest);
 	void NotifyQuestCompleted(AQuestActor* Quest);
+	/** Consume transient completion banners in order, independently of telemetry recording. */
+	FText GetCompletionNotice();
 	void NotifyQuestRemoved(AQuestActor* Quest);
 	void BeginDialogue(FName NPCId);
 	void EndDialogue();
@@ -59,4 +61,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<AQuestActor> TrackedQuest;
 	FName DialogueNPCId = NAME_None;
+	TArray<FText> CompletionNotices;
+	double CompletionNoticeUntil = -1;
 };
