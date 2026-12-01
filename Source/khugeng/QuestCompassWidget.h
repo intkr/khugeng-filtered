@@ -7,7 +7,7 @@
 class AQuestActor;
 class UTextBlock;
 
-/** Small, non-interactive compass anchored to the bottom-left of the player screen. */
+/** Small, non-interactive compass anchored to the top-center of the player screen. */
 UCLASS()
 class KHUGENG_API UQuestCompassWidget : public UUserWidget
 {

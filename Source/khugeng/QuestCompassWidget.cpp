@@ -23,14 +23,14 @@ bool UQuestCompassWidget::Initialize()
 		WidgetTree->RootWidget = Canvas;
 		UBorder* Background = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("CompassBackground"));
 		Background->SetBrushColor(FLinearColor(0.015f, 0.025f, 0.04f, 0.8f));
-		Background->SetPadding(FMargin(16.f, 12.f));
+		Background->SetPadding(FMargin(16.f, 8.f));
 		Background->SetHorizontalAlignment(HAlign_Center);
 		Background->SetVerticalAlignment(VAlign_Center);
 		UCanvasPanelSlot* CompassSlot = Canvas->AddChildToCanvas(Background);
-		CompassSlot->SetAnchors(FAnchors(0.f, 1.f));
-		CompassSlot->SetAlignment(FVector2D(0.f, 1.f));
-		CompassSlot->SetPosition(FVector2D(30.f, -30.f));
-		CompassSlot->SetSize(FVector2D(210.f, 90.f));
+		CompassSlot->SetAnchors(FAnchors(0.5f, 0.f));
+		CompassSlot->SetAlignment(FVector2D(0.5f, 0.f));
+		CompassSlot->SetPosition(FVector2D(0.f, 24.f));
+		CompassSlot->SetSize(FVector2D(260.f, 52.f));
 		DirectionText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("CompassDirection"));
 		FSlateFontInfo Font = DirectionText->GetFont();
 		Font.Size = 22;
@@ -53,7 +53,7 @@ void UQuestCompassWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		if (!Direction.EqualTo(LastDirection))
 		{
 			LastDirection = Direction;
-			DirectionText->SetText(FText::Format(NSLOCTEXT("QuestCompass", "Facing", "바라보는 방향\n{0}"), Direction));
+			DirectionText->SetText(FText::Format(NSLOCTEXT("QuestCompass", "FacingTop", "바라보는 방향  {0}"), Direction));
 		}
 	}
 }
