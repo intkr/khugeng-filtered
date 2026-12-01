@@ -1,6 +1,6 @@
 {
   "model": "intent_rf.joblib",
-  "version": 2,
+  "version": 3,
   "sample_rate_hz": 1,
   "window_sec": 20,
   "short_window_sec": 5,
@@ -23,5 +23,8 @@
     "region_change_count",
     "other_poi_approach_rate"
   ],
-  "labels": ["COMMITTED", "EXPLORING"]
+  "labels": [
+    "COMMITTED",
+    "EXPLORING"
+  ]
 }
