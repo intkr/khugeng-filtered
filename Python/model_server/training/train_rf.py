@@ -12,7 +12,7 @@ feature_spec.json에서 읽는다. 따라서 원본 로그 형식이나 피처 �
 
   - 플레이어: player_id 컬럼이 있으면 사용, 없으면 session_id의 첫 "_" 앞 (P01_T01 → P01)
   - 테스트 fold: 두 라벨을 모두 가진 플레이어만 (라벨이 하나뿐인 플레이어는 학습에만 사용)
-  - AUC 양성 클래스: feature_spec.json labels의 두 번째 값 (INTENTIONAL_DETOUR)
+  - AUC 양성 클래스: feature_spec.json labels의 두 번째 값 (EXPLORING = 의도적 배회)
 
 입력 피처 CSV (preprocess_features.py 출력)
   필수: session_id, intent_label, <feature_spec.json의 features...>

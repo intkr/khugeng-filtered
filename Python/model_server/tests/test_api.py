@@ -34,7 +34,7 @@ def post(seq, sid="TEST"):
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(main, "INTENT_SOURCE", "model")
-    monkeypatch.setattr(main, "predictor", FixedPredictor("GOAL_PROGRESS"))
+    monkeypatch.setattr(main, "predictor", FixedPredictor("COMMITTED"))
     client.post("/v1/session/TEST/reset")
 
 
@@ -88,12 +88,37 @@ def test_warming_up_then_evaluated():
     assert last["reason"] == "evaluated" and last["lost_score"] == 0.0 and last["is_lost"] is False
 
 
-def test_detour_keeps_goal(monkeypatch):
-    post(1); post(2)
-    monkeypatch.setattr(main, "predictor", FixedPredictor("INTENTIONAL_DETOUR"))
+def test_exploring_keeps_reference_goal(monkeypatch):
+    post(1); post(2)                                     # seq2에 Tower로 COMMITTED
+    monkeypatch.setattr(main, "predictor", FixedPredictor("EXPLORING"))
     res = post(3)
+    assert res["intent"] == {"mode": "EXPLORING", "goal_id": None, "goal_epoch": 1}
+    assert res["lostness"]["enabled"] is False and res["lostness"]["reason"] == "exploring"
+    assert main.store.find("TEST").goal_id == "Tower"   # 내부 기준 Goal은 유지
+
+
+def test_return_from_exploring_restarts_grace(monkeypatch):
+    for seq in range(1, 10):
+        post(seq)                                        # seq9: evaluated 상태
+    monkeypatch.setattr(main, "predictor", FixedPredictor("EXPLORING"))
+    post(10); post(11)
+    monkeypatch.setattr(main, "predictor", FixedPredictor("COMMITTED"))
+    res = post(12)
+    # 같은 Goal로 복귀: epoch는 그대로, Lostness는 grace부터 다시 시작
     assert res["intent"] == {"mode": "COMMITTED", "goal_id": "Tower", "goal_epoch": 1}
-    assert res["lostness"]["enabled"] is False and res["lostness"]["reason"] == "detour"
+    assert res["lostness"]["in_grace_period"] is True and res["lostness"]["reason"] == "grace_period"
+
+
+def test_exploring_detour_target_does_not_take_goal(monkeypatch):
+    post(1); post(2)                                     # Tower로 COMMITTED
+    monkeypatch.setattr(main, "predictor", FixedPredictor("EXPLORING"))
+    for seq in range(3, 8):                              # Tower는 멀어지고 Ruins로 다가감
+        f = frame(seq)
+        f["poi_nav_distance_cm"] = {"Tower": 1800.0 + 100.0 * seq, "Ruins": 3000.0 - 100.0 * seq}
+        assert client.post("/v1/telemetry", json=f).status_code == 200
+    s = main.store.find("TEST")
+    assert s.goal_id == "Tower" and s.goal_epoch == 1
+    assert s.current_features()["other_poi_approach_rate"] > 0  # 배회 신호가 Tower 기준으로 유지됨
 
 
 def test_reset_reproducible():
