@@ -12,6 +12,24 @@
 
 #include "StreetlightGuidance.generated.h"
 
+USTRUCT(BlueprintType)
+struct FStreetlightGuidanceParameters
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float SourceRadius = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float AttenuationRadius = 750.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FLinearColor Color = FLinearColor(1.0f, 1.0f, 1.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float Intensity = 150.0f;
+};
+
 /**
  * 
  */
@@ -23,9 +41,9 @@ class KHUGENG_API AStreetlightGuidance : public AGuidance
 public:
 	AStreetlightGuidance();
 	void InitializeLight(float Duration, float Delay = 0.0f);
+	void InitializeLightParameters(FStreetlightGuidanceParameters Params);
 
 private:
-	void InitializeLightParameters();
 	void StartTimers(float Duration, float Delay, float AnimationDuration);
 	float GetAnimationDuration(float Lifetime);
 	void SetupAnimation(float Duration);
@@ -53,6 +71,6 @@ private:
 	UPROPERTY()
 	FTimerHandle OutroAnimationTimerHandle;
 
-	// arbitrary
-	const float Intensity = 500.0f;
+	UPROPERTY()
+	FStreetlightGuidanceParameters Parameters;
 };

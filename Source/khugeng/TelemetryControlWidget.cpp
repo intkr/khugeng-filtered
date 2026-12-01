@@ -48,7 +48,7 @@ bool UTelemetryControlWidget::Initialize()
 	Box->AddChildToVerticalBox(Toggle)->SetPadding(FMargin(0, 0, 0, 6));
 	UButton* Finish = WidgetTree->ConstructWidget<UButton>();
 	UTextBlock* FinishText = MakeText();
-	FinishText->SetText(NSLOCTEXT("Telemetry", "FinishButton", "F6 · 기록 종료 / 저장"));
+	FinishText->SetText(NSLOCTEXT("Telemetry", "FinishButton", "F7 · 기록 종료 / 저장"));
 	FinishText->SetColorAndOpacity(FSlateColor(FLinearColor::Black));
 	Finish->SetContent(FinishText);
 	Finish->OnClicked.AddDynamic(this, &UTelemetryControlWidget::FinishRecording);

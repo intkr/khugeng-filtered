@@ -9,6 +9,8 @@
 
 class AActor;
 class APawn;
+class AQuestActor;
+class ATelemetryControlActor;
 class UTelemetryControlWidget;
 
 /**
@@ -103,6 +105,30 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Telemetry|Quest")
 	void ClearCurrentQuest();
 
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Controls")
+	bool bEnableRecordingControls = true;
+	/** Region remains empty until explicitly supplied by a level/BP; no fabricated NetworkTestRegion. */
+	UFUNCTION(BlueprintCallable, Category="Telemetry")
+	void SetRegionId(const FString& Id) { CurrentRegionId = Id; }
+	UFUNCTION(BlueprintCallable, Category="Telemetry|Labels")
+	bool ToggleLostRecording();
+	UFUNCTION(BlueprintCallable, Category="Telemetry|Labels")
+	bool SetLostRecording(bool bEnabled);
+	UFUNCTION(BlueprintPure, Category="Telemetry|Labels")
+	bool IsLostRecording() const { return bLostRecording; }
+	UFUNCTION(BlueprintPure, Category="Telemetry|Labels")
+	int32 GetLostSegmentId() const { return LostSegmentCounter; }
+	UFUNCTION(BlueprintPure, Category="Telemetry")
+	FString GetRecordingError() const { return RecordingError; }
+	UFUNCTION(BlueprintPure, Category="Telemetry|Labels")
+	FString GetLostTelemetryFilePath() const { return LostCsvFilePath; }
+	/** Latest recorded CSV sample for the active network transport. This recorder never sends HTTP. */
+	FString GetLatestTelemetryJson() const
+	{
+		return bSessionActive && RecordingWorld.Get() == GetWorld() ? LatestTelemetryJson : FString();
+	}
+	void RecordLabelEvent(const FString& Event, const FString& Reason = FString(), AQuestActor* ContextQuest = nullptr);
+
 	/** Companion event CSV uses the same session clock; the existing 15-column sample CSV is unchanged. */
 	void RecordQuestEvent(const FString& EventName, const FString& QuestId,
 		const FString& QuestType, const FString& ObjectiveId, const FString& NPCId,
@@ -121,7 +147,7 @@ private:
 	bool bSelfReportedLost = false;
 	double LastSelfReportChangeSeconds = -1;
 	void RecordSample();
-	void SendSampleToNetwork(const FString& Sample);
+	bool AppendBuffer(FString& Buffer, const FString& Path);
 	bool FlushPendingRows();
 	bool WriteSessionMetadata(const FString& Status);
 	void RecordControlEvent(const FString& EventName, const FString& Context = TEXT("recording_control"));
@@ -133,6 +159,16 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTelemetryControlWidget> RecordingControls;
+	TWeakObjectPtr<ATelemetryControlActor> ControlActor;
+	TWeakObjectPtr<UWorld> RecordingWorld;
+	FString LostCsvFilePath, LabelEventsFilePath, PendingLostRows, PendingLabelRows, RecordingError, CurrentRegionId;
+	FString LatestTelemetryJson;
+	FString CachedNavStatus = TEXT("no_objective");
+	FVector CachedNavGoal = FVector::ZeroVector;
+	bool bHasCachedNavGoal = false, bLostRecording = false;
+	int32 LostSegmentCounter = 0;
+	int64 NextSequence = 0;
+	double NextAutoStartAttemptSeconds = 0;
 	bool bSessionActive = false;
 	bool bSessionPaused = false;
 	bool bAutoStartSuppressed = false;

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TimerManager.h"
+#include "QuestScenarioTypes.h"
 #include "QuestActor.generated.h"
 
 class AQuestObjectiveActor;
@@ -41,6 +42,22 @@ public:
 	/** Assign level instances here. Used as the candidate pool when random selection is enabled. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Quest")
 	TArray<TObjectPtr<AQuestObjectiveActor>> Objectives;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Scenario")
+	bool bUseScenarioSteps = false;
+	/** Ordered authored trials. When enabled, this replaces Objectives and random selection. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Quest|Scenario", meta=(EditCondition="bUseScenarioSteps"))
+	TArray<FQuestScenarioStep> ScenarioSteps;
+	UFUNCTION(BlueprintCallable, Category="Quest|Scenario")
+	bool CompleteManualScenarioStep();
+	UFUNCTION(BlueprintPure, Category="Quest|Scenario")
+	FString GetCurrentScenarioId() const;
+	UFUNCTION(BlueprintPure, Category="Quest|Scenario")
+	FString GetCurrentScenarioCondition() const;
+	UFUNCTION(BlueprintPure, Category="Quest|Scenario")
+	FString GetCurrentScenarioPhase() const;
+	TArray<AQuestObjectiveActor*> GetConfiguredObjectives() const;
+	bool ValidateScenario(FText& Reason) const;
 
 	/** Pick distinct objectives in random order each time a new quest starts. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Quest|Selection")
@@ -127,7 +144,14 @@ private:
 	bool CaptureObjectiveDirection();
 	void RetryObjectiveDirection();
 	void EnsureCompass();
-	FTimerHandle DirectionRetryTimer;
+	FTimerHandle DirectionRetryTimer, ScenarioRouteTimer;
+	int32 CurrentWaypointIndex = 0;
+	bool bAwaitingScenarioDeparture = false;
+	const FQuestScenarioStep* GetCurrentScenarioStep() const;
+	void PollScenarioRoute();
+	void EnableScenarioDestination();
+	void RecordScenarioEvent(const FString& Event);
+
 	UPROPERTY(Transient)
 	TObjectPtr<UQuestCompassWidget> CompassWidget;
 	void BuildObjectiveSequence();

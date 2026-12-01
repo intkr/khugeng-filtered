@@ -18,12 +18,13 @@
 #include "Misc/Paths.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
-#include "GuidanceResponse/Testing/GuidanceNetworkTestSubsystem.h"
+#include "TelemetrySample.h"
+#include "TelemetryControlActor.h"
+#include "QuestActor.h"
+#include "QuestJournalSubsystem.h"
+#include "GameFramework/Pawn.h"
+#include "Camera/PlayerCameraManager.h"
 
-namespace PlayerTelemetry
-{
-	const TCHAR* CsvHeader = TEXT("timestamp_utc,session_elapsed_seconds,player_x_cm,player_y_cm,player_z_cm,objective_distance_cm,nav_path_distance_cm,camera_pitch_deg,camera_yaw_deg,camera_roll_deg,current_quest,current_objective_id,current_objective_name,quest_completed,total_distance_cm\n");
-}
 
 void UPlayerTelemetrySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -46,6 +47,13 @@ void UPlayerTelemetrySubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	if ((bSessionActive || bSessionPaused) && RecordingWorld.Get() != World)
+	{
+		StopTelemetrySession();
+		bAutoStartSuppressed = false;
+	}
+	if (bEnableRecordingControls && (!ControlActor.IsValid() || ControlActor->GetWorld() != World))
+		ControlActor = World->SpawnActor<ATelemetryControlActor>();
 	UpdateRecordingControls();
 	if (!bSessionActive)
 	{
@@ -54,6 +62,8 @@ void UPlayerTelemetrySubsystem::Tick(float DeltaTime)
 			return;
 		}
 
+		if (FPlatformTime::Seconds() < NextAutoStartAttemptSeconds) return;
+		NextAutoStartAttemptSeconds = FPlatformTime::Seconds() + 5.0;
 		if (!StartTelemetrySession())
 		{
 			return;
@@ -102,6 +112,7 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 		return true;
 	}
 
+	if (!GetWorld() || !GetWorld()->IsGameWorld()) return false;
 	if (bSessionPaused) return ResumeTelemetrySession();
 	bAutoStartSuppressed = true;
 	// Never discard rows left over from a failed save when starting another session.
@@ -124,7 +135,7 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 	const FString Timestamp = FDateTime::UtcNow().ToString(TEXT("%Y%m%d_%H%M%S")) + TEXT("_") + NewSessionId;
 	const FString NewCsvFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("telemetry_%s.csv"), *Timestamp));
 
-	if (!FFileHelper::SaveStringToFile(PlayerTelemetry::CsvHeader, *NewCsvFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	if (!FFileHelper::SaveStringToFile(FPlayerTelemetrySample::CsvHeader(), *NewCsvFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 	{
 		UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to create CSV: %s"), *NewCsvFilePath);
 		bSaveError = true;
@@ -140,6 +151,22 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 		bSaveError = true;
 		return false;
 	}
+	const FString NewLabelEventsFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("labels_%s.csv"), *Timestamp));
+	const FString LabelHeader = TEXT("timestamp_utc,session_elapsed_seconds,event,reason,session_id,lost_segment_id,scenario_id,scenario_condition,scenario_step_index,scenario_phase,objective_id\n");
+	if (!FFileHelper::SaveStringToFile(LabelHeader, *NewLabelEventsFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	{
+		IFileManager::Get().Delete(*NewCsvFilePath);
+		IFileManager::Get().Delete(*NewQuestEventsFilePath);
+		RecordingError = TEXT("라벨 파일을 만들 수 없습니다.");
+		bSaveError = true;
+		return false;
+	}
+	LabelEventsFilePath = NewLabelEventsFilePath;
+	LostCsvFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("telemetry_%s_lost.csv"), *Timestamp));
+	RecordingWorld = GetWorld();
+	bLostRecording = false; LostSegmentCounter = 0; NextSequence = 0;
+	LatestTelemetryJson.Reset();
+	RecordingError.Reset();
 	SessionId = NewSessionId;
 	SessionStartedUtc = FDateTime::UtcNow().ToIso8601();
 	SessionParticipantId = ParticipantId;
@@ -177,10 +204,18 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 void UPlayerTelemetrySubsystem::StopTelemetrySession()
 {
 	bAutoStartSuppressed = true;
-	if (bSelfReportedLost) SetSelfReportedLost(false);
+	if (bLostRecording)
+	{
+		RecordLabelEvent(TEXT("lost_end"), TEXT("session_stopped"));
+		RecordControlEvent(TEXT("lost_self_report_ended"), TEXT("self_report"));
+	}
+	bLostRecording = false;
+	if (bSelfReportedLost) LastSelfReportChangeSeconds = FPlatformTime::Seconds();
+	bSelfReportedLost = false;
 	if (bSessionActive || bSessionPaused) RecordControlEvent(TEXT("recording_stopped"));
 	bSessionActive = false;
 	bSessionPaused = false;
+	LatestTelemetryJson.Reset();
 	bHasPreviousPlayerLocation = false;
 	const bool bFlushed = FlushPendingRows();
 	bSaveError = !WriteSessionMetadata(bFlushed ? TEXT("completed") : TEXT("save_error")) || !bFlushed;
@@ -192,6 +227,7 @@ void UPlayerTelemetrySubsystem::PauseTelemetrySession()
 	RecordControlEvent(TEXT("recording_paused"));
 	bSessionActive = false;
 	bSessionPaused = true;
+	LatestTelemetryJson.Reset();
 	bAutoStartSuppressed = true;
 	bHasPreviousPlayerLocation = false;
 	const bool bFlushed = FlushPendingRows();
@@ -239,9 +275,6 @@ void UPlayerTelemetrySubsystem::UpdateRecordingControls()
 		RecordingControls = CreateWidget<UTelemetryControlWidget>(PC);
 		if (RecordingControls) RecordingControls->AddToPlayerScreen(100);
 	}
-	if (PC->WasInputKeyJustPressed(EKeys::BackSpace)) ToggleSelfReportedLost();
-	if (PC->WasInputKeyJustPressed(EKeys::Insert)) ToggleTelemetryRecording();
-	if (PC->WasInputKeyJustPressed(EKeys::F6)) StopTelemetrySession();
 }
 
 void UPlayerTelemetrySubsystem::ToggleSelfReportedLost()
@@ -251,15 +284,16 @@ void UPlayerTelemetrySubsystem::ToggleSelfReportedLost()
 
 void UPlayerTelemetrySubsystem::SetSelfReportedLost(bool bLost)
 {
-	if (bSelfReportedLost == bLost) return;
-	bSelfReportedLost = bLost;
-	LastSelfReportChangeSeconds = FPlatformTime::Seconds();
-	// Preserve explicit labels even during a sampling pause, but never append to a closed session.
 	if (bSessionActive || bSessionPaused)
 	{
-		RecordControlEvent(bLost ? TEXT("lost_self_report_started") : TEXT("lost_self_report_ended"), TEXT("self_report"));
-		const bool bFlushed = FlushPendingRows();
-		bSaveError = !WriteSessionMetadata(bSessionPaused ? TEXT("paused") : TEXT("recording")) || !bFlushed;
+		SetLostRecording(bLost);
+		return;
+	}
+	// A closed session is immutable; allow the UI-only indicator to be cleared.
+	if (bSelfReportedLost != bLost)
+	{
+		bSelfReportedLost = bLost;
+		LastSelfReportChangeSeconds = FPlatformTime::Seconds();
 	}
 }
 
@@ -396,49 +430,32 @@ void UPlayerTelemetrySubsystem::RecordSample()
 		: PlayerController->GetControlRotation();
 	const double ElapsedSeconds = FPlatformTime::Seconds() - SessionStartSeconds;
 
-	FVector Velocity = PlayerPawn->GetVelocity();
-
-	PendingRows += FString::Printf(
-		TEXT("%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%s,%s,%s,%s,%.3f\n"),
-		*FDateTime::UtcNow().ToIso8601(),
-		ElapsedSeconds,
-		PlayerLocation.X,
-		PlayerLocation.Y,
-		PlayerLocation.Z,
-		ObjectiveDistance,
-		NavigationDistance,
-		CameraRotation.Pitch,
-		CameraRotation.Yaw,
-		CameraRotation.Roll,
-		*EscapeCsv(CurrentQuestName),
-		*EscapeCsv(CurrentObjectiveId),
-		*EscapeCsv(CurrentObjectiveName),
-		bCurrentQuestCompleted ? TEXT("true") : TEXT("false"),
-		TotalDistanceCentimeters);
-
+	FPlayerTelemetrySample Sample;
+	Sample.Utc = FDateTime::UtcNow().ToIso8601();
+	Sample.SessionId = SessionId; Sample.Sequence = NextSequence++;
+	Sample.Elapsed = ElapsedSeconds; Sample.WorldElapsed = World->GetTimeSeconds();
+	Sample.Position = PlayerLocation; Sample.Velocity = PlayerPawn->GetVelocity(); Sample.Camera = CameraRotation;
+	Sample.StraightDistance = ObjectiveDistance; Sample.NavDistance = NavigationDistance;
+	Sample.TotalDistance = TotalDistanceCentimeters;
+	Sample.QuestName = CurrentQuestName; Sample.ObjectiveId = CurrentObjectiveId; Sample.ObjectiveName = CurrentObjectiveName;
+	Sample.bQuestCompleted = bCurrentQuestCompleted; Sample.RegionId = CurrentRegionId;
+	Sample.bSelfReportedLost = bLostRecording; Sample.LostSegment = bLostRecording ? LostSegmentCounter : 0;
+	Sample.NavStatus = bHasObjective ? CachedNavStatus : TEXT("no_objective");
+	Sample.NavAge = bHasObjective && bNavigationQueryValid ? FMath::Max(0.0, FPlatformTime::Seconds() - LastNavigationQuerySeconds) : -1;
+	Sample.bHasNavGoal = bHasObjective && bHasCachedNavGoal; Sample.NavGoal = CachedNavGoal;
+	if (UQuestJournalSubsystem* J = World->GetSubsystem<UQuestJournalSubsystem>())
+		if (AQuestActor* Q = J->GetTrackedQuest())
+		{
+			Sample.QuestId = Q->GetStableQuestId();
+			Sample.ScenarioId = Q->GetCurrentScenarioId(); Sample.ScenarioCondition = Q->GetCurrentScenarioCondition();
+			Sample.ScenarioStep = Q->bUseScenarioSteps ? Q->CurrentObjectiveIndex : -1;
+			Sample.ScenarioPhase = Q->GetCurrentScenarioPhase();
+		}
+	const FString Row = Sample.ToCsvRow();
+	PendingRows += Row;
+	if (bLostRecording) PendingLostRows += Row;
+	LatestTelemetryJson = Sample.ToJson();
 	++SampleCount;
-
-	// TODO: replace "NetworkTestGoal" with the actual objective ID
-	FString Sample = FString::Printf(
-		TEXT("\"timestamp\":%.6f,")
-		TEXT("\"position\":{\"x\":%.6f,\"y\":%.6f,\"z\":%.6f},")
-		TEXT("\"velocity_cm_s\":{\"x\":%.6f,\"y\":%.6f,\"z\":%.6f},")
-		TEXT("\"camera_yaw\":%.6f,\"camera_pitch\":%.6f,")
-		TEXT("\"region_id\":\"NetworkTestRegion\",\"poi_nav_distance_cm\":{\"NetworkTestGoal\":%.6f}}"),
-		GetWorld()->GetTimeSeconds(),
-		PlayerLocation.X,
-		PlayerLocation.Y,
-		PlayerLocation.Z,
-		Velocity.X,
-		Velocity.Y,
-		Velocity.Z,
-		CameraRotation.Yaw,
-		CameraRotation.Pitch,
-		NavigationDistance
-	);
-
-	//PendingRows += Sample;
-	SendSampleToNetwork(Sample);
 }
 
 void UPlayerTelemetrySubsystem::RecordQuestEvent(const FString& EventName, const FString& QuestId,
@@ -457,31 +474,10 @@ void UPlayerTelemetrySubsystem::RecordQuestEvent(const FString& EventName, const
 	++QuestEventCount;
 }
 
-void UPlayerTelemetrySubsystem::SendSampleToNetwork(const FString& Sample)
-{
-	UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
 
-	UGuidanceNetworkTestSubsystem* Subsystem = World->GetSubsystem<UGuidanceNetworkTestSubsystem>();
-	if (!Subsystem)
-	{
-		return;
-	}
-
-	Subsystem->SendSample(Sample);
-}
 
 double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn)
 {
-	if (const AQuestObjectiveActor* Objective = Cast<AQuestObjectiveActor>(ObjectiveActor.Get()))
-	{
-		FVector ReachableGoal;
-		double RangeDistance;
-		return Objective->FindReachableNavigationGoal(PlayerPawn, ReachableGoal, RangeDistance) ? RangeDistance : -1.0;
-	}
 	const double Now = FPlatformTime::Seconds();
 	const double QueryInterval = 1.0 / FMath::Clamp(NavigationQueryRateHz, 0.1f, 10.0f);
 	if (bNavigationQueryValid && Now - LastNavigationQuerySeconds < QueryInterval)
@@ -492,14 +488,46 @@ double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& Playe
 	bNavigationQueryValid = true;
 	LastNavigationQuerySeconds = Now;
 	CachedNavigationDistanceCm = -1.0;
-	if (UNavigationSystemV1* NavigationSystem = UNavigationSystemV1::GetCurrent(GetWorld()))
+	bHasCachedNavGoal = false;
+	CachedNavStatus = TEXT("no_nav_data");
+	UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
+	if (!Nav || !Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate)) return -1;
+	const AQuestObjectiveActor* Objective = Cast<AQuestObjectiveActor>(ObjectiveActor.Get());
+	if (Objective && !Objective->bUseNavigationGoal)
 	{
-		const UNavigationPath* Path = NavigationSystem->FindPathToLocationSynchronously(
-			GetWorld(), PlayerLocation, GoalLocation, PlayerPawn);
-		if (Path && Path->IsValid() && !Path->IsPartial())
+		if (Objective->FindReachableNavigationGoal(PlayerPawn, CachedNavGoal, CachedNavigationDistanceCm, true))
 		{
-			CachedNavigationDistanceCm = Path->GetPathLength();
+			bHasCachedNavGoal = true;
+			CachedNavStatus = TEXT("valid");
 		}
+		else
+		{
+			FNavLocation ProjectedStart;
+			CachedNavStatus = Nav->ProjectPointToNavigation(PlayerLocation, ProjectedStart, FVector(200,200,500), &PlayerPawn->GetNavAgentPropertiesRef())
+				? TEXT("no_complete_goal_path") : TEXT("start_off_navmesh");
+		}
+		return CachedNavigationDistanceCm;
+	}
+	const FVector Goal = Objective ? Objective->GetNavigationGoalLocation() : GoalLocation;
+	const FVector Extent = Objective ? Objective->NavigationProjectionExtent.GetAbs() : FVector(100,100,250);
+	FNavLocation StartNav, GoalNav;
+	const FNavAgentProperties& Agent = PlayerPawn->GetNavAgentPropertiesRef();
+	if (!Nav->ProjectPointToNavigation(PlayerLocation, StartNav, FVector(100,100,250), &Agent))
+	{
+		CachedNavStatus = TEXT("start_off_navmesh"); return -1;
+	}
+	if (!Nav->ProjectPointToNavigation(Goal, GoalNav, Extent, &Agent))
+	{
+		CachedNavStatus = TEXT("goal_off_navmesh"); return -1;
+	}
+	CachedNavGoal = GoalNav.Location; bHasCachedNavGoal = true;
+	const UNavigationPath* Path = Nav->FindPathToLocationSynchronously(GetWorld(), StartNav.Location, GoalNav.Location, PlayerPawn);
+	if (!Path || !Path->IsValid()) CachedNavStatus = TEXT("path_failed");
+	else if (Path->IsPartial()) CachedNavStatus = TEXT("partial_path");
+	else
+	{
+		CachedNavigationDistanceCm = Path->GetPathLength();
+		CachedNavStatus = TEXT("valid");
 	}
 	return CachedNavigationDistanceCm;
 }
@@ -507,27 +535,20 @@ double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& Playe
 void UPlayerTelemetrySubsystem::InvalidateNavigationDistance()
 {
 	bNavigationQueryValid = false;
+	bHasCachedNavGoal = false;
+	CachedNavStatus = TEXT("not_queried");
 	CachedNavigationDistanceCm = -1.0;
 }
 
 bool UPlayerTelemetrySubsystem::FlushPendingRows()
 {
-	bool bSuccess = true;
-	auto Append = [&bSuccess](FString& Rows, const FString& Path)
-	{
-		if (Rows.IsEmpty()) return;
-		if (!Path.IsEmpty() && FFileHelper::SaveStringToFile(Rows, *Path,
-			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append)) Rows.Reset();
-		else
-		{
-			bSuccess = false;
-			UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to append rows: %s"), *Path);
-		}
-	};
-	Append(PendingRows, CsvFilePath);
-	Append(PendingQuestEventRows, QuestEventsFilePath);
-	bSaveError = !bSuccess;
-	return bSuccess;
+	bool bOk = AppendBuffer(PendingRows, CsvFilePath);
+	bOk &= AppendBuffer(PendingLostRows, LostCsvFilePath);
+	bOk &= AppendBuffer(PendingLabelRows, LabelEventsFilePath);
+	bOk &= AppendBuffer(PendingQuestEventRows, QuestEventsFilePath);
+	if (bOk) RecordingError.Reset();
+	bSaveError = !bOk;
+	return bOk;
 }
 
 FVector UPlayerTelemetrySubsystem::ResolveObjectiveLocation(bool& bOutHasObjective) const
@@ -547,4 +568,61 @@ FString UPlayerTelemetrySubsystem::EscapeCsv(const FString& Value)
 	FString Escaped = Value;
 	Escaped.ReplaceInline(TEXT("\""), TEXT("\"\""));
 	return FString::Printf(TEXT("\"%s\""), *Escaped);
+}
+
+bool UPlayerTelemetrySubsystem::AppendBuffer(FString& Buffer, const FString& Path)
+{
+	if (Buffer.IsEmpty()) return true;
+	if (Path.IsEmpty() || !FFileHelper::SaveStringToFile(Buffer, *Path,
+		FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append))
+	{
+		RecordingError = TEXT("CSV 저장 실패. 저장 공간과 파일 접근 상태를 확인하세요.");
+		UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to write %s"), *Path); return false;
+	}
+	Buffer.Reset(); return true;
+}
+
+bool UPlayerTelemetrySubsystem::ToggleLostRecording() { return SetLostRecording(!bLostRecording); }
+
+bool UPlayerTelemetrySubsystem::SetLostRecording(bool bEnabled)
+{
+	if (bEnabled == bLostRecording) return true;
+	if (!bSessionActive && !bSessionPaused && (!bEnabled || !StartTelemetrySession())) return false;
+	if (bEnabled)
+	{
+		if (!IFileManager::Get().FileExists(*LostCsvFilePath) &&
+			!FFileHelper::SaveStringToFile(FPlayerTelemetrySample::CsvHeader(), *LostCsvFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		{
+			RecordingError = TEXT("길 잃음 CSV를 만들 수 없습니다."); bSaveError = true; return false;
+		}
+		++LostSegmentCounter; bLostRecording = true;
+		RecordLabelEvent(TEXT("lost_start"), TEXT("participant_toggle"));
+		if (bSessionActive) RecordSample();
+	}
+	else
+	{
+		if (bSessionActive) RecordSample();
+		RecordLabelEvent(TEXT("lost_end"), TEXT("participant_toggle"));
+		bLostRecording = false;
+	}
+	bSelfReportedLost = bLostRecording;
+	LastSelfReportChangeSeconds = FPlatformTime::Seconds();
+	RecordControlEvent(bEnabled ? TEXT("lost_self_report_started") : TEXT("lost_self_report_ended"), TEXT("self_report"));
+	const bool bFlushed = FlushPendingRows();
+	bSaveError = !WriteSessionMetadata(bSessionPaused ? TEXT("paused") : TEXT("recording")) || !bFlushed;
+	return !bSaveError;
+}
+
+void UPlayerTelemetrySubsystem::RecordLabelEvent(const FString& Event, const FString& Reason, AQuestActor* ContextQuest)
+{
+	if (!bSessionActive && !(bSessionPaused && (Event == TEXT("lost_start") || Event == TEXT("lost_end")))) return;
+	AQuestActor* Q = ContextQuest;
+	if (!Q && GetWorld()) if (UQuestJournalSubsystem* J = GetWorld()->GetSubsystem<UQuestJournalSubsystem>()) Q = J->GetTrackedQuest();
+	const AQuestObjectiveActor* O = Q ? Q->GetCurrentObjective() : nullptr;
+	PendingLabelRows += FString::Printf(TEXT("%s,%.6f,%s,%s,%s,%d,%s,%s,%d,%s,%s\n"),
+		*EscapeCsv(FDateTime::UtcNow().ToIso8601()), FPlatformTime::Seconds() - SessionStartSeconds,
+		*EscapeCsv(Event), *EscapeCsv(Reason), *EscapeCsv(SessionId), bLostRecording ? LostSegmentCounter : 0,
+		*EscapeCsv(Q ? Q->GetCurrentScenarioId() : FString()), *EscapeCsv(Q ? Q->GetCurrentScenarioCondition() : FString()),
+		Q && Q->bUseScenarioSteps ? Q->CurrentObjectiveIndex : -1,
+		*EscapeCsv(Q ? Q->GetCurrentScenarioPhase() : FString()), *EscapeCsv(O ? O->ObjectiveId.ToString() : CurrentObjectiveId));
 }
