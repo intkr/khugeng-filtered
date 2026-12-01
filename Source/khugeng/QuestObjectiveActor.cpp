@@ -8,10 +8,52 @@
 #include "Kismet/GameplayStatics.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Engine/World.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
 #include "NavMesh/RecastNavMesh.h"
 #include "HAL/PlatformTime.h"
+
+namespace
+{
+	bool ProjectNavigationStart(UNavigationSystemV1* Nav, const ANavigationData* Data, APawn* Player,
+		FNavLocation& Start, bool& bUsedGroundProjection)
+	{
+		bUsedGroundProjection = false;
+		FNavLocation DefaultStart;
+		const bool bHasDefault = Nav->ProjectPointToNavigation(Player->GetActorLocation(), DefaultStart, FVector(200,200,500), Data);
+		// Overlapping floors can project a stair user onto terrain underneath.
+		// Prefer the first physical, walkable surface below the feet. A bounded
+		// downward trace also supports short jumps/drops beyond the usual 5m box.
+		const FVector Feet = Player->GetNavAgentLocation();
+		FHitResult Ground;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(TelemetryNavigationGround), false, Player);
+		if (!Player->GetWorld()->LineTraceSingleByChannel(Ground, Feet, Feet - FVector(0,0,1000), ECC_Pawn, Params))
+		{
+			Start = DefaultStart;
+			return bHasDefault;
+		}
+		// Keep the usual edge/step projection when it belongs to this surface.
+		// A single ray can hit a steep stair riser/decal even while the capsule
+		// stands on walkable NavMesh. Reject a different floor, not that normal.
+		constexpr double SameSurfaceHeightToleranceCm = 150.0;
+		if (bHasDefault && FMath::Abs(DefaultStart.Location.Z - Ground.ImpactPoint.Z) <= SameSurfaceHeightToleranceCm)
+		{
+			Start = DefaultStart;
+			return true;
+		}
+		const ACharacter* Character = Cast<ACharacter>(Player);
+		const UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+		if (Movement ? !Movement->IsWalkable(Ground) : Ground.ImpactNormal.Z < .7f) return false;
+		if (!Nav->ProjectPointToNavigation(Ground.ImpactPoint, Start, FVector(50,50,100), Data)) return false;
+		// Keep the projected point on that surface, including NavMesh rasterization tolerance.
+		if (FMath::Abs(Start.Location.Z - Ground.ImpactPoint.Z) > 100.0) return false;
+		bUsedGroundProjection = !bHasDefault || !Start.Location.Equals(DefaultStart.Location, 1.0);
+		return true;
+	}
+}
 
 AQuestObjectiveActor::AQuestObjectiveActor()
 {
@@ -111,11 +153,14 @@ bool AQuestObjectiveActor::FindReachableNavigationGoal(APawn* Player, FVector& G
 {
 	GoalLocation = FVector::ZeroVector;
 	PathDistanceCm = -1;
-	if (!IsValid(Player) || !CompletionSphere || Player->GetWorld() != GetWorld()) return false;
+	if (!IsValid(Player) || !CompletionSphere || Player->GetWorld() != GetWorld())
+	{ LastNavigationResolveTime = -1; CachedNavigationStatus = TEXT("invalid_context"); return false; }
 	if (IsPlayerWithinCompletionRange(Player))
 	{
 		GoalLocation = Player->GetActorLocation();
 		PathDistanceCm = 0;
+		LastNavigationResolveTime = -1;
+		CachedNavigationStatus = TEXT("valid");
 		return true;
 	}
 	const FVector Center = CompletionSphere->GetComponentLocation();
@@ -133,12 +178,16 @@ bool AQuestObjectiveActor::FindReachableNavigationGoal(APawn* Player, FVector& G
 	CachedRangeRadius = Radius;
 	LastNavigationResolveTime = Now;
 	CachedRangePathDistance = -1;
+	CachedNavigationStatus = TEXT("no_nav_data");
 	UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
 	if (!Nav || Radius <= 0) return false;
 	const ANavigationData* Data = Nav->GetNavDataForProps(Player->GetNavAgentPropertiesRef(), Player->GetActorLocation());
 	if (!Data) return false;
 	FNavLocation Start;
-	if (!Nav->ProjectPointToNavigation(Player->GetActorLocation(), Start, FVector(200,200,500), Data)) return false;
+	bool bUsedGroundProjection = false;
+	CachedNavigationStatus = TEXT("start_off_navmesh");
+	if (!ProjectNavigationStart(Nav, Data, Player, Start, bUsedGroundProjection)) return false;
+	CachedNavigationStatus = TEXT("no_complete_goal_path");
 	const double InsetRadius = FMath::Max(0.0, Radius - 2.0);
 	// Analytic sphere/ray intersection; a physics raycast cannot hit NavMesh polygons.
 	const FVector Preferred = Center + (Start.Location - Center).GetSafeNormal() * InsetRadius;
@@ -194,6 +243,7 @@ bool AQuestObjectiveActor::FindReachableNavigationGoal(APawn* Player, FVector& G
 		}
 		CachedNavigationGoal = GoalLocation;
 		CachedRangePathDistance = PathDistanceCm;
+		CachedNavigationStatus = bUsedGroundProjection ? TEXT("valid_ground_projection") : TEXT("valid");
 		return true;
 	}
 	return false;

@@ -498,14 +498,8 @@ double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& Playe
 		if (Objective->FindReachableNavigationGoal(PlayerPawn, CachedNavGoal, CachedNavigationDistanceCm, true))
 		{
 			bHasCachedNavGoal = true;
-			CachedNavStatus = TEXT("valid");
 		}
-		else
-		{
-			FNavLocation ProjectedStart;
-			CachedNavStatus = Nav->ProjectPointToNavigation(PlayerLocation, ProjectedStart, FVector(200,200,500), &PlayerPawn->GetNavAgentPropertiesRef())
-				? TEXT("no_complete_goal_path") : TEXT("start_off_navmesh");
-		}
+		CachedNavStatus = Objective->GetNavigationPathStatus();
 		return CachedNavigationDistanceCm;
 	}
 	const FVector Goal = Objective ? Objective->GetNavigationGoalLocation() : GoalLocation;

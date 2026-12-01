@@ -70,6 +70,9 @@ public:
 	/** Resolve a reachable NavMesh point in the fixed completion volume (cached at 1 Hz). */
 	UFUNCTION(BlueprintCallable, Category="Quest|Navigation")
 	bool FindReachableNavigationGoal(APawn* Player, FVector& GoalLocation, double& PathDistanceCm, bool bForceRefresh = false) const;
+	/** Status of the last range-path query, including a bounded downward start projection. */
+	UFUNCTION(BlueprintPure, Category="Quest|Navigation")
+	FString GetNavigationPathStatus() const { return CachedNavigationStatus; }
 	bool IsPlayerWithinCompletionRange(const APawn* Player) const;
 	static bool TrimPathToSphere(const TArray<FVector>& Points, const FVector& Center, double Radius, FVector& Entry, double& Distance);
 
@@ -91,4 +94,5 @@ private:
 	mutable double LastNavigationResolveTime = -1;
 	mutable FVector CachedNavigationGoal = FVector::ZeroVector;
 	mutable double CachedRangePathDistance = -1;
+	mutable FString CachedNavigationStatus = TEXT("not_queried");
 };
