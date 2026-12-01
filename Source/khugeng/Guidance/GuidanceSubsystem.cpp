@@ -138,7 +138,9 @@ bool UGuidanceSubsystem::IsObjectiveWithinProximity(FVector Location, float Obje
         return false;
     }
 
-    FVector Destination = GetObjectiveLocation();
+    // Proximity still refers to the authored volume, not its moving entry point.
+    const AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
+    FVector Destination = Objective->CompletionSphere ? Objective->CompletionSphere->GetComponentLocation() : Objective->GetActorLocation();
     float ProximityRadius = GetObjectiveRadius();
     return FVector::Distance(Location, Destination) <= ProximityRadius * ObjectiveRadiusMultiplier;
 }
@@ -151,7 +153,11 @@ FVector UGuidanceSubsystem::GetObjectiveLocation() const
     }
 
     AQuestObjectiveActor* Objective = QuestActor->GetCurrentObjective();
-    return IsValid(Objective) ? Objective->GetActorLocation() : FVector::ZeroVector;
+    if (!IsValid(Objective)) return FVector::ZeroVector;
+    const APlayerController* Controller = GetWorld()->GetFirstPlayerController();
+    FVector Goal; double Distance;
+    if (Objective->FindReachableNavigationGoal(Controller ? Controller->GetPawn() : nullptr, Goal, Distance)) return Goal;
+    return Objective->GetActorLocation();
 }
 
 float UGuidanceSubsystem::GetObjectiveRadius() const
@@ -259,7 +265,7 @@ void UGuidanceSubsystem::HandleGuideResponse(const FGuidanceTickResponse& Respon
     }
 
     // Restore the existing network response -> NPC guidance integration.
-    ProvideNPCGuidance(GetPlayerLocation(), GetObjectiveLocation(), GetObjectiveRadius());
+    ProvideNPCGuidance(GetPlayerLocation(), GetObjectiveLocation(), 50.0);
     UpdateLastGuideTime();
 }
 
@@ -267,7 +273,7 @@ bool UGuidanceSubsystem::CanHandleResponse(const FGuidanceTickResponse& Response
 {
     const UWorld* World = GetWorld();
     const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
-    const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
+    APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
     // During free exploration or after completion there is no destination to guide toward.
     if (!World || !IsValid(Pawn) || !IsValid(QuestActor) || !QuestActor->bQuestActive
         || !IsValid(QuestActor->GetCurrentObjective()))
@@ -278,6 +284,8 @@ bool UGuidanceSubsystem::CanHandleResponse(const FGuidanceTickResponse& Response
     {
         return false;
     }
+    FVector Goal; double Distance;
+    if (!QuestActor->GetCurrentObjective()->FindReachableNavigationGoal(Pawn, Goal, Distance) || Distance <= 0) return false;
     return World->GetTimeSeconds() - LastGuideTime >= MinimumGuideInterval;
 }
 

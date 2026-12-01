@@ -8,6 +8,7 @@
 
 class USceneComponent;
 class USphereComponent;
+class APawn;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FQuestObjectiveCompletedSignature, AQuestObjectiveActor*, Objective);
 
@@ -53,6 +54,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Quest")
 	void ResetObjective();
 
+	/** Resolve a reachable NavMesh point in the fixed completion volume (cached at 1 Hz). */
+	UFUNCTION(BlueprintCallable, Category="Quest|Navigation")
+	bool FindReachableNavigationGoal(APawn* Player, FVector& GoalLocation, double& PathDistanceCm, bool bForceRefresh = false) const;
+	bool IsPlayerWithinCompletionRange(const APawn* Player) const;
+	static bool TrimPathToSphere(const TArray<FVector>& Points, const FVector& Center, double Radius, FVector& Entry, double& Distance);
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -64,4 +71,11 @@ protected:
 		int32 OtherBodyIndex,
 		bool bFromSweep,
 		const FHitResult& SweepResult);
+private:
+	mutable TWeakObjectPtr<APawn> CachedNavigationPlayer;
+	mutable FVector CachedRangeCenter = FVector::ZeroVector;
+	mutable double CachedRangeRadius = -1;
+	mutable double LastNavigationResolveTime = -1;
+	mutable FVector CachedNavigationGoal = FVector::ZeroVector;
+	mutable double CachedRangePathDistance = -1;
 };

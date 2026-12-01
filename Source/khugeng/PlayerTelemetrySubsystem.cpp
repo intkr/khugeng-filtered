@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "PlayerTelemetrySubsystem.h"
+#include "QuestObjectiveActor.h"
 #include "TelemetryControlWidget.h"
 #include "Misc/App.h"
 #include "Misc/EngineVersion.h"
@@ -399,7 +400,7 @@ void UPlayerTelemetrySubsystem::RecordSample()
 		Velocity.Z,
 		CameraRotation.Yaw,
 		CameraRotation.Pitch,
-		ObjectiveDistance
+		NavigationDistance
 	);
 
 	//PendingRows += Sample;
@@ -441,6 +442,12 @@ void UPlayerTelemetrySubsystem::SendSampleToNetwork(const FString& Sample)
 
 double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn)
 {
+	if (const AQuestObjectiveActor* Objective = Cast<AQuestObjectiveActor>(ObjectiveActor.Get()))
+	{
+		FVector ReachableGoal;
+		double RangeDistance;
+		return Objective->FindReachableNavigationGoal(PlayerPawn, ReachableGoal, RangeDistance) ? RangeDistance : -1.0;
+	}
 	const double Now = FPlatformTime::Seconds();
 	const double QueryInterval = 1.0 / FMath::Clamp(NavigationQueryRateHz, 0.1f, 10.0f);
 	if (bNavigationQueryValid && Now - LastNavigationQuerySeconds < QueryInterval)
