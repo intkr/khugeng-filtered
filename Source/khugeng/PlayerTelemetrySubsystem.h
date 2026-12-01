@@ -9,6 +9,7 @@
 
 class AActor;
 class APawn;
+class UTelemetryControlWidget;
 
 /**
  * Automatically records local-player navigation telemetry to CSV.
@@ -42,8 +43,35 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Objective", meta=(ClampMin="0.1", ClampMax="10.0"))
 	float NavigationQueryRateHz = 1.0f;
 
+	/** Session identifiers are captured when a new recording starts. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Session")
+	FString ParticipantId;
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Session")
+	FString ScenarioId;
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Session")
+	int32 TrialNumber = 1;
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Session")
+	FString ExperimentVersion = TEXT("unversioned");
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry", meta=(ClampMin="0.1", ClampMax="60.0"))
+	float FlushIntervalSeconds = 2.0f;
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|UI")
+	bool bShowRecordingControls = true;
+
 	UFUNCTION(BlueprintCallable, Category="Telemetry")
 	bool StartTelemetrySession();
+	UFUNCTION(BlueprintCallable, Category="Telemetry")
+	void PauseTelemetrySession();
+	UFUNCTION(BlueprintCallable, Category="Telemetry")
+	bool ResumeTelemetrySession();
+	UFUNCTION(BlueprintCallable, Category="Telemetry")
+	void ToggleTelemetryRecording();
+	UFUNCTION(BlueprintPure, Category="Telemetry")
+	bool IsTelemetrySessionPaused() const { return bSessionPaused; }
+	UFUNCTION(BlueprintPure, Category="Telemetry")
+	FText GetRecordingStatusText() const;
+	UFUNCTION(BlueprintPure, Category="Telemetry")
+	bool HasTelemetrySaveError() const { return bSaveError; }
+
 
 	UFUNCTION(BlueprintCallable, Category="Telemetry")
 	void StopTelemetrySession();
@@ -83,13 +111,31 @@ public:
 private:
 	void RecordSample();
 	void SendSampleToNetwork(const FString& Sample);
-	void FlushPendingRows();
+	bool FlushPendingRows();
+	bool WriteSessionMetadata(const FString& Status);
+	void RecordControlEvent(const FString& EventName);
+	void UpdateRecordingControls();
 	FVector ResolveObjectiveLocation(bool& bOutHasObjective) const;
 	double ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn);
 	void InvalidateNavigationDistance();
 	static FString EscapeCsv(const FString& Value);
 
+	UPROPERTY(Transient)
+	TObjectPtr<UTelemetryControlWidget> RecordingControls;
 	bool bSessionActive = false;
+	bool bSessionPaused = false;
+	bool bAutoStartSuppressed = false;
+	bool bSaveError = false;
+	FString MetadataFilePath;
+	FString SessionId;
+	FString SessionParticipantId;
+	FString SessionScenarioId;
+	FString SessionExperimentVersion;
+	int32 SessionTrialNumber = 1;
+	FString SessionStartedUtc;
+	double LastFlushSeconds = 0.0;
+	int64 SampleCount = 0;
+	int64 QuestEventCount = 0;
 	bool bHasObjectiveLocation = false;
 	bool bHasPreviousPlayerLocation = false;
 	float SampleAccumulator = 0.0f;

@@ -79,6 +79,9 @@ public:
 	float SleepHysteresis = 1000.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ambient|Performance")
 	bool bCastNPCShadows = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ambient|Performance")
+	bool bDistanceAnimationLOD = true;
+	void ApplyDistanceAnimationLOD(float Distance);
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Ambient|Runtime")
 	EAmbientNPCState State = EAmbientNPCState::Waiting;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Ambient|Runtime")
@@ -113,6 +116,7 @@ private:
 	bool bStartingMove = false;
 	bool bConversationStarted = false;
 	bool bPlayingLoop = true;
+	int32 AnimationLODTier = INDEX_NONE;
 	bool bHasSleepState = false;
 	bool bWasMovementTickEnabled = true;
 	bool bWasMeshTickEnabled = true;

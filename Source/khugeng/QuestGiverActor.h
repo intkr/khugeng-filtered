@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TimerManager.h"
 #include "QuestGiverActor.generated.h"
 
 class AQuestActor;
@@ -42,6 +43,20 @@ public:
 	TObjectPtr<AQuestActor> QuestToOffer;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Interaction", meta=(ClampMin="50.0", Units="cm"))
 	float InteractionDistance = 300.f;
+	/** Hidden authoring source for a random encounter; never a second interactable NPC. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Encounter")
+	bool bEncounterTemplate = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Animation")
+	TObjectPtr<UAnimSequence> RunningAnimation;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Performance")
+	bool bDistanceAnimationLOD = true;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Performance", meta=(ClampMin="500"))
+	float AnimationSleepDistance = 6000.f;
+	bool IsAvailableForInteraction() const { return !bEncounterTemplate && !bEncounterDeparting && !IsHidden(); }
+	void BeginDeparture() { bEncounterDeparting = true; }
+	bool IsInConversation() const { return bInConversation; }
+	void SetRunning(bool bNewRunning);
+	void ApplyAnimationLOD(float Distance);
 	UFUNCTION(BlueprintImplementableEvent, Category="NPC|Dialogue")
 	void OnConversationStarted();
 	UFUNCTION(BlueprintImplementableEvent, Category="NPC|Dialogue")
@@ -53,6 +68,12 @@ public:
 	void NotifyConversationEnded();
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 private:
+	void UpdateAnimationLOD();
+	FTimerHandle AnimationLODTimer;
+	bool bInConversation = false;
+	bool bRunning = false;
+	bool bEncounterDeparting = false;
 	bool PlayNPCAnimation(UAnimSequence* Animation);
 };

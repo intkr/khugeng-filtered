@@ -57,7 +57,7 @@ void AQuestInteractionActor::PollInteraction()
 		InputComponent->KeyBindings.Reset();
 		InputComponent->BindKey(InteractKey, IE_Pressed, this, &AQuestInteractionActor::Interact);
 		InputComponent->BindKey(CycleQuestKey, IE_Pressed, this, &AQuestInteractionActor::CycleQuest);
-		InputComponent->BindKey(CloseDialogueKey, IE_Pressed, this, &AQuestInteractionActor::CloseDialogue);
+		InputComponent->BindKey(CloseDialogueKey, IE_Pressed, this, &AQuestInteractionActor::RejectQuest);
 		if (HUD) HUD->RemoveFromParent();
 		if (ReplacedTrackerWidgetClass)
 		{
@@ -95,6 +95,7 @@ AQuestGiverActor* AQuestInteractionActor::FindNearbyNPC() const
 	double BestDistance = TNumericLimits<double>::Max();
 	for (TActorIterator<AQuestGiverActor> It(GetWorld()); It; ++It)
 	{
+		if (!It->IsAvailableForInteraction()) continue;
 		const double Distance = FVector::DistSquared(Player->GetActorLocation(), It->GetActorLocation());
 		if (Distance > FMath::Square(It->InteractionDistance) || Distance >= BestDistance) continue;
 		if (bRequireLineOfSight)
@@ -119,20 +120,7 @@ void AQuestInteractionActor::Interact()
 	if (!bOwnsInteraction || !PC || !PC->GetPawn()) return;
 	if (!bDialogueOpen)
 	{
-		DialogueNPC = FindNearbyNPC();
-		if (!DialogueNPC.IsValid()) return;
-		bDialogueOpen = true;
-		DialogueIndex = 0;
-		AQuestActor* Quest = DialogueNPC->QuestToOffer;
-		bOfferVisible = DialogueNPC->DialogueLines.IsEmpty() || (IsValid(Quest) && (Quest->bQuestActive || Quest->bQuestCompleted));
-		PC->SetIgnoreMoveInput(true);
-		PC->SetIgnoreLookInput(true);
-		bInputLockedForDialogue = true;
-		if (UPawnMovementComponent* Movement = PC->GetPawn()->GetMovementComponent()) Movement->StopMovementImmediately();
-		if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
-			Journal->BeginDialogue(DialogueNPC->GetStableNPCId());
-		DialogueNPC->NotifyConversationStarted();
-		RefreshDialogue();
+		TryStartConversation(FindNearbyNPC());
 		return;
 	}
 	if (!DialogueNPC.IsValid()) { CloseDialogue(); return; }
@@ -152,10 +140,49 @@ void AQuestInteractionActor::Interact()
 		{
 			FText Reason;
 			if (!Journal->CanAcceptQuest(Quest, Reason)) { RefreshDialogue(); return; }
-			// NPC missions always follow the authored order, even on an old random quest instance.
 			Quest->bUseRandomObjectives = false;
 			if (Journal->AcceptQuest(Quest) && DialogueNPC.IsValid()) DialogueNPC->OnQuestAccepted();
 		}
+	}
+	CloseDialogue();
+}
+
+bool AQuestInteractionActor::TryStartConversation(AQuestGiverActor* NPC)
+{
+	APlayerController* PC = LocalController.Get();
+	if (!bOwnsInteraction || bDialogueOpen || !PC || !PC->GetPawn() || !IsValid(NPC) || !NPC->IsAvailableForInteraction()) return false;
+	if (FVector::Dist(PC->GetPawn()->GetActorLocation(), NPC->GetActorLocation()) > NPC->InteractionDistance) return false;
+	FVector Eye; FRotator Rotation;
+	PC->GetPlayerViewPoint(Eye, Rotation);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(QuestApproachVisibility), false, PC->GetPawn());
+	Params.AddIgnoredActor(NPC);
+	if (NPC->GetAttachParentActor()) Params.AddIgnoredActor(NPC->GetAttachParentActor());
+	FHitResult Hit;
+	if (bRequireLineOfSight && GetWorld()->LineTraceSingleByChannel(Hit, Eye, NPC->GetActorLocation() + FVector(0,0,100), ECC_Visibility, Params)) return false;
+	DialogueNPC = NPC;
+	bDialogueOpen = true;
+	DialogueIndex = 0;
+	AQuestActor* Quest = DialogueNPC->QuestToOffer;
+	bOfferVisible = DialogueNPC->DialogueLines.IsEmpty() || (IsValid(Quest) && (Quest->bQuestActive || Quest->bQuestCompleted));
+	PC->SetIgnoreMoveInput(true);
+	PC->SetIgnoreLookInput(true);
+	bInputLockedForDialogue = true;
+	if (UPawnMovementComponent* Movement = PC->GetPawn()->GetMovementComponent()) Movement->StopMovementImmediately();
+	if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+		Journal->BeginDialogue(DialogueNPC->GetStableNPCId());
+	DialogueNPC->NotifyConversationStarted();
+	RefreshDialogue();
+	return true;
+}
+
+void AQuestInteractionActor::RejectQuest()
+{
+	if (bDialogueOpen && DialogueNPC.IsValid())
+	{
+		AQuestActor* Quest = DialogueNPC->QuestToOffer;
+		if (IsValid(Quest) && !Quest->bQuestActive && !Quest->bQuestCompleted)
+			if (UQuestJournalSubsystem* Journal = GetWorld()->GetSubsystem<UQuestJournalSubsystem>())
+				Journal->RecordEvent(bOfferVisible ? TEXT("quest_declined") : TEXT("quest_offer_dismissed"), Quest);
 	}
 	CloseDialogue();
 }
@@ -205,8 +232,9 @@ void AQuestInteractionActor::RefreshDialogue()
 		Action = NSLOCTEXT("QuestInteraction", "Close", "대화 마치기");
 	}
 	HUD->ShowDialogue(NPC->DisplayName, Body);
-	HUD->UpdatePrompt(FText::Format(NSLOCTEXT("QuestInteraction", "DialogueKeys", "[{0}] {1}     [{2}] 나중에 / 닫기"),
-		InteractKey.GetDisplayName(), Action, CloseDialogueKey.GetDisplayName()));
+	const bool bCanDecline = bOfferVisible && IsValid(NPC->QuestToOffer) && !NPC->QuestToOffer->bQuestActive && !NPC->QuestToOffer->bQuestCompleted;
+	HUD->UpdatePrompt(FText::Format(NSLOCTEXT("QuestInteraction", "DialogueKeysExplicit", "[{0}] {1}     [{2}] {3}"),
+		InteractKey.GetDisplayName(), Action, CloseDialogueKey.GetDisplayName(), bCanDecline ? NSLOCTEXT("QuestInteraction", "Decline", "거부하기") : NSLOCTEXT("QuestInteraction", "Dismiss", "닫기")));
 }
 
 void AQuestInteractionActor::CloseDialogue()

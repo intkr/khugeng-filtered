@@ -1,6 +1,11 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "PlayerTelemetrySubsystem.h"
+#include "TelemetryControlWidget.h"
+#include "Misc/App.h"
+#include "Misc/EngineVersion.h"
+#include "Misc/Guid.h"
+#include "InputCoreTypes.h"
 
 #include "Engine/GameInstance.h"
 #include "GameFramework/Actor.h"
@@ -27,6 +32,8 @@ void UPlayerTelemetrySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 void UPlayerTelemetrySubsystem::Deinitialize()
 {
 	StopTelemetrySession();
+	if (RecordingControls) RecordingControls->RemoveFromParent();
+	RecordingControls = nullptr;
 	Super::Deinitialize();
 }
 
@@ -38,9 +45,10 @@ void UPlayerTelemetrySubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	UpdateRecordingControls();
 	if (!bSessionActive)
 	{
-		if (!bAutoStart || !UGameplayStatics::GetPlayerPawn(World, 0))
+		if (bSessionPaused || bAutoStartSuppressed || !bAutoStart || !UGameplayStatics::GetPlayerPawn(World, 0))
 		{
 			return;
 		}
@@ -49,6 +57,13 @@ void UPlayerTelemetrySubsystem::Tick(float DeltaTime)
 		{
 			return;
 		}
+	}
+
+	if (FPlatformTime::Seconds() - LastFlushSeconds >= FMath::Clamp(FlushIntervalSeconds, 0.1f, 60.0f))
+	{
+		const bool bFlushed = FlushPendingRows();
+		bSaveError = !WriteSessionMetadata(TEXT("recording")) || !bFlushed;
+		LastFlushSeconds = FPlatformTime::Seconds();
 	}
 
 	const float ClampedRate = FMath::Clamp(SamplingRateHz, 5.0f, 10.0f);
@@ -86,32 +101,60 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 		return true;
 	}
 
+	if (bSessionPaused) return ResumeTelemetrySession();
+	bAutoStartSuppressed = true;
+	// Never discard rows left over from a failed save when starting another session.
+	if (!FlushPendingRows()) return false;
+	if (!MetadataFilePath.IsEmpty() && !WriteSessionMetadata(TEXT("completed")))
+	{
+		bSaveError = true;
+		return false;
+	}
+
 	const FString Directory = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Telemetry"));
 	if (!IFileManager::Get().MakeDirectory(*Directory, true))
 	{
 		UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to create directory: %s"), *Directory);
+		bSaveError = true;
 		return false;
 	}
 
-	const FString Timestamp = FDateTime::UtcNow().ToString(TEXT("%Y%m%d_%H%M%S"));
-	CsvFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("telemetry_%s.csv"), *Timestamp));
+	const FString NewSessionId = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString Timestamp = FDateTime::UtcNow().ToString(TEXT("%Y%m%d_%H%M%S")) + TEXT("_") + NewSessionId;
+	const FString NewCsvFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("telemetry_%s.csv"), *Timestamp));
 
-	if (!FFileHelper::SaveStringToFile(PlayerTelemetry::CsvHeader, *CsvFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	if (!FFileHelper::SaveStringToFile(PlayerTelemetry::CsvHeader, *NewCsvFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 	{
-		UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to create CSV: %s"), *CsvFilePath);
-		CsvFilePath.Reset();
+		UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to create CSV: %s"), *NewCsvFilePath);
+		bSaveError = true;
 		return false;
 	}
 
-	QuestEventsFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("quest_events_%s.csv"), *Timestamp));
+	const FString NewQuestEventsFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("quest_events_%s.csv"), *Timestamp));
 	const FString EventHeader = TEXT("timestamp_utc,session_elapsed_seconds,event,quest_id,quest_type,objective_id,npc_id,tracked_quest_id,active_quest_ids,activity_context,player_x_cm,player_y_cm,player_z_cm\n");
-	if (!FFileHelper::SaveStringToFile(EventHeader, *QuestEventsFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	if (!FFileHelper::SaveStringToFile(EventHeader, *NewQuestEventsFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 	{
-		UE_LOG(LogTemp, Error, TEXT("Telemetry: cannot create quest event CSV: %s"), *QuestEventsFilePath);
-		QuestEventsFilePath.Reset();
+		UE_LOG(LogTemp, Error, TEXT("Telemetry: cannot create quest event CSV: %s"), *NewQuestEventsFilePath);
+		IFileManager::Get().Delete(*NewCsvFilePath);
+		bSaveError = true;
+		return false;
 	}
+	SessionId = NewSessionId;
+	SessionStartedUtc = FDateTime::UtcNow().ToIso8601();
+	SessionParticipantId = ParticipantId;
+	SessionScenarioId = ScenarioId;
+	SessionTrialNumber = TrialNumber;
+	SessionExperimentVersion = ExperimentVersion;
+	MetadataFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("session_%s.json"), *Timestamp));
+	CsvFilePath = NewCsvFilePath;
+	QuestEventsFilePath = NewQuestEventsFilePath;
 	PendingQuestEventRows.Reset();
 	bSessionActive = true;
+	bSessionPaused = false;
+	bAutoStartSuppressed = true;
+	SampleCount = 0;
+	QuestEventCount = 0;
+	LastFlushSeconds = FPlatformTime::Seconds();
 	SampleAccumulator = 0.0f;
 	SessionStartSeconds = FPlatformTime::Seconds();
 	TotalDistanceCentimeters = 0.0;
@@ -121,20 +164,123 @@ bool UPlayerTelemetrySubsystem::StartTelemetrySession()
 	// Reserve several minutes of 10 Hz rows to avoid repeated reallocations.
 	PendingRows.Reserve(1024 * 1024);
 
+	RecordControlEvent(TEXT("recording_started"));
+	const bool bFlushed = FlushPendingRows();
+	bSaveError = !WriteSessionMetadata(TEXT("recording")) || !bFlushed;
 	UE_LOG(LogTemp, Log, TEXT("Telemetry: recording to %s"), *CsvFilePath);
 	return true;
 }
 
 void UPlayerTelemetrySubsystem::StopTelemetrySession()
 {
-	if (!bSessionActive)
-	{
-		return;
-	}
-
-	FlushPendingRows();
+	bAutoStartSuppressed = true;
+	if (bSessionActive || bSessionPaused) RecordControlEvent(TEXT("recording_stopped"));
 	bSessionActive = false;
-	UE_LOG(LogTemp, Log, TEXT("Telemetry: session stopped: %s"), *CsvFilePath);
+	bSessionPaused = false;
+	bHasPreviousPlayerLocation = false;
+	const bool bFlushed = FlushPendingRows();
+	bSaveError = !WriteSessionMetadata(bFlushed ? TEXT("completed") : TEXT("save_error")) || !bFlushed;
+}
+
+void UPlayerTelemetrySubsystem::PauseTelemetrySession()
+{
+	if (!bSessionActive) return;
+	RecordControlEvent(TEXT("recording_paused"));
+	bSessionActive = false;
+	bSessionPaused = true;
+	bAutoStartSuppressed = true;
+	bHasPreviousPlayerLocation = false;
+	const bool bFlushed = FlushPendingRows();
+	bSaveError = !WriteSessionMetadata(TEXT("paused")) || !bFlushed;
+}
+
+bool UPlayerTelemetrySubsystem::ResumeTelemetrySession()
+{
+	if (!bSessionPaused) return StartTelemetrySession();
+	bSessionActive = true;
+	bSessionPaused = false;
+	SampleAccumulator = 0.f;
+	bHasPreviousPlayerLocation = false;
+	InvalidateNavigationDistance();
+	RecordControlEvent(TEXT("recording_resumed"));
+	const bool bFlushed = FlushPendingRows();
+	bSaveError = !WriteSessionMetadata(TEXT("recording")) || !bFlushed;
+	return true;
+}
+
+void UPlayerTelemetrySubsystem::ToggleTelemetryRecording()
+{
+	if (bSessionActive) PauseTelemetrySession();
+	else if (bSessionPaused) ResumeTelemetrySession();
+	else StartTelemetrySession();
+}
+
+FText UPlayerTelemetrySubsystem::GetRecordingStatusText() const
+{
+	if (bSaveError) return NSLOCTEXT("Telemetry", "SaveError", "저장 오류 · 저장 공간과 파일 권한을 확인해 주세요");
+	if (bSessionActive) return NSLOCTEXT("Telemetry", "Recording", "● 기록 중");
+	if (bSessionPaused) return NSLOCTEXT("Telemetry", "Paused", "Ⅱ 일시정지 · 기록하지 않는 중");
+	return CsvFilePath.IsEmpty()
+		? NSLOCTEXT("Telemetry", "Ready", "기록 대기")
+		: NSLOCTEXT("Telemetry", "Saved", "✓ 기록 종료 · 저장 완료");
+}
+
+void UPlayerTelemetrySubsystem::UpdateRecordingControls()
+{
+	APlayerController* PC = UGameplayStatics::GetPlayerController(GetWorld(), 0);
+	if (!PC || !PC->IsLocalController()) return;
+	if (bShowRecordingControls && (!RecordingControls || RecordingControls->GetWorld() != GetWorld()))
+	{
+		if (RecordingControls) RecordingControls->RemoveFromParent();
+		RecordingControls = CreateWidget<UTelemetryControlWidget>(PC);
+		if (RecordingControls) RecordingControls->AddToPlayerScreen(100);
+	}
+	if (RecordingControls) RecordingControls->SetVisibility(bShowRecordingControls ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	if (PC->WasInputKeyJustPressed(EKeys::Insert)) ToggleTelemetryRecording();
+	if (PC->WasInputKeyJustPressed(EKeys::F6)) StopTelemetrySession();
+}
+
+void UPlayerTelemetrySubsystem::RecordControlEvent(const FString& EventName)
+{
+	if (QuestEventsFilePath.IsEmpty()) return;
+	const APawn* Player = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
+	const FVector Location = Player ? Player->GetActorLocation() : FVector::ZeroVector;
+	PendingQuestEventRows += FString::Printf(TEXT("%s,%.3f,%s,,,,,,,recording_control,%.3f,%.3f,%.3f\n"),
+		*FDateTime::UtcNow().ToIso8601(), FPlatformTime::Seconds() - SessionStartSeconds,
+		*EscapeCsv(EventName), Location.X, Location.Y, Location.Z);
+	++QuestEventCount;
+}
+
+bool UPlayerTelemetrySubsystem::WriteSessionMetadata(const FString& Status)
+{
+	if (MetadataFilePath.IsEmpty()) return true;
+	// JSON escaping without adding a new module dependency.
+	auto Quote = [](FString Value)
+	{
+		Value.ReplaceInline(TEXT("\\"), TEXT("\\\\"));
+		Value.ReplaceInline(TEXT("\""), TEXT("\\\""));
+		FString Escaped;
+		for (TCHAR Ch : Value)
+		{
+			if (Ch < 0x20) Escaped += FString::Printf(TEXT("\\u%04x"), static_cast<uint32>(Ch));
+			else Escaped.AppendChar(Ch);
+		}
+		return TEXT("\"") + Escaped + TEXT("\"");
+	};
+	const FString Json = FString::Printf(
+		TEXT("{\n  \"schema_version\": 1,\n  \"session_id\": %s,\n  \"participant_id\": %s,\n  \"scenario_id\": %s,\n  \"trial_number\": %d,\n  \"experiment_version\": %s,\n")
+		TEXT("  \"project_name\": %s,\n  \"engine_version\": %s,\n  \"started_utc\": %s,\n  \"updated_utc\": %s,\n  \"status\": %s,\n")
+		TEXT("  \"sampling_rate_hz\": %.3f,\n  \"sample_count\": %lld,\n  \"event_count\": %lld,\n  \"telemetry_file\": %s,\n  \"events_file\": %s,\n  \"clock\": \"monotonic_elapsed_including_pauses\"\n}\n"),
+		*Quote(SessionId), *Quote(SessionParticipantId), *Quote(SessionScenarioId), SessionTrialNumber,
+		*Quote(SessionExperimentVersion), *Quote(FApp::GetProjectName()), *Quote(FEngineVersion::Current().ToString()),
+		*Quote(SessionStartedUtc), *Quote(FDateTime::UtcNow().ToIso8601()), *Quote(Status),
+		FMath::Clamp(SamplingRateHz, 5.f, 10.f), static_cast<long long>(SampleCount), static_cast<long long>(QuestEventCount),
+		*Quote(FPaths::GetCleanFilename(CsvFilePath)), *Quote(FPaths::GetCleanFilename(QuestEventsFilePath)));
+	const FString TemporaryPath = MetadataFilePath + TEXT(".tmp");
+	const bool bSaved = FFileHelper::SaveStringToFile(Json, *TemporaryPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
+		&& IFileManager::Get().Move(*MetadataFilePath, *TemporaryPath, true, true);
+	if (!bSaved) UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to save metadata: %s"), *MetadataFilePath);
+	return bSaved;
 }
 
 void UPlayerTelemetrySubsystem::SetObjectiveLocation(const FVector& InObjectiveLocation)
@@ -235,6 +381,8 @@ void UPlayerTelemetrySubsystem::RecordSample()
 		bCurrentQuestCompleted ? TEXT("true") : TEXT("false"),
 		TotalDistanceCentimeters);
 
+	++SampleCount;
+
 	// TODO: replace "NetworkTestGoal" with the actual objective ID
 	FString Sample = FString::Printf(
 		TEXT("\"timestamp\":%.6f,")
@@ -263,7 +411,7 @@ void UPlayerTelemetrySubsystem::RecordQuestEvent(const FString& EventName, const
 	const FString& TrackedQuestId, const FString& ActiveQuestIds, const FString& ActivityContext)
 {
 	APawn* Player = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
-	if (!bSessionActive && (!bAutoStart || !Player || !StartTelemetrySession())) return;
+	if (!bSessionActive && (bSessionPaused || bAutoStartSuppressed || !bAutoStart || !Player || !StartTelemetrySession())) return;
 	if (QuestEventsFilePath.IsEmpty()) return;
 	const FVector Location = Player ? Player->GetActorLocation() : FVector::ZeroVector;
 	PendingQuestEventRows += FString::Printf(TEXT("%s,%.3f,%s,%s,%s,%s,%s,%s,%s,%s,%.3f,%.3f,%.3f\n"),
@@ -271,6 +419,7 @@ void UPlayerTelemetrySubsystem::RecordQuestEvent(const FString& EventName, const
 		*EscapeCsv(EventName), *EscapeCsv(QuestId), *EscapeCsv(QuestType), *EscapeCsv(ObjectiveId),
 		*EscapeCsv(NPCId), *EscapeCsv(TrackedQuestId), *EscapeCsv(ActiveQuestIds), *EscapeCsv(ActivityContext),
 		Location.X, Location.Y, Location.Z);
+	++QuestEventCount;
 }
 
 void UPlayerTelemetrySubsystem::SendSampleToNetwork(const FString& Sample)
@@ -320,27 +469,24 @@ void UPlayerTelemetrySubsystem::InvalidateNavigationDistance()
 	CachedNavigationDistanceCm = -1.0;
 }
 
-void UPlayerTelemetrySubsystem::FlushPendingRows()
+bool UPlayerTelemetrySubsystem::FlushPendingRows()
 {
-	if (!PendingQuestEventRows.IsEmpty() && !QuestEventsFilePath.IsEmpty())
+	bool bSuccess = true;
+	auto Append = [&bSuccess](FString& Rows, const FString& Path)
 	{
-		if (FFileHelper::SaveStringToFile(PendingQuestEventRows, *QuestEventsFilePath,
-			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append))
-			PendingQuestEventRows.Reset();
-		else UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to append quest events: %s"), *QuestEventsFilePath);
-	}
-	if (PendingRows.IsEmpty() || CsvFilePath.IsEmpty())
-	{
-		return;
-	}
-
-	if (!FFileHelper::SaveStringToFile(PendingRows, *CsvFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append))
-	{
-		UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to append to CSV: %s"), *CsvFilePath);
-		return;
-	}
-
-	PendingRows.Reset();
+		if (Rows.IsEmpty()) return;
+		if (!Path.IsEmpty() && FFileHelper::SaveStringToFile(Rows, *Path,
+			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append)) Rows.Reset();
+		else
+		{
+			bSuccess = false;
+			UE_LOG(LogTemp, Error, TEXT("Telemetry: failed to append rows: %s"), *Path);
+		}
+	};
+	Append(PendingRows, CsvFilePath);
+	Append(PendingQuestEventRows, QuestEventsFilePath);
+	bSaveError = !bSuccess;
+	return bSuccess;
 }
 
 FVector UPlayerTelemetrySubsystem::ResolveObjectiveLocation(bool& bOutHasObjective) const

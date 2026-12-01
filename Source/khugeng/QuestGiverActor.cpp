@@ -4,6 +4,9 @@
 #include "Components/StaticMeshComponent.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
+#include "Engine/World.h"
 
 AQuestGiverActor::AQuestGiverActor()
 {
@@ -36,6 +39,44 @@ void AQuestGiverActor::BeginPlay()
 	PersonMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 	PersonMesh->bEnableUpdateRateOptimizations = true;
 	PlayNPCAnimation(IdleAnimation);
+	if (bEncounterTemplate)
+	{
+		SetActorHiddenInGame(true);
+		PersonMesh->SetComponentTickEnabled(false);
+		return;
+	}
+	GetWorldTimerManager().SetTimer(AnimationLODTimer, this, &AQuestGiverActor::UpdateAnimationLOD, .5f, true);
+	UpdateAnimationLOD();
+}
+
+void AQuestGiverActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	GetWorldTimerManager().ClearTimer(AnimationLODTimer);
+	Super::EndPlay(EndPlayReason);
+}
+
+void AQuestGiverActor::ApplyAnimationLOD(float Distance)
+{
+	const bool bSleep = bEncounterTemplate || (bDistanceAnimationLOD && !bInConversation && Distance >= FMath::Max(500.f, AnimationSleepDistance));
+	PersonMesh->SetComponentTickEnabled(!bSleep);
+	const float Interval = !bDistanceAnimationLOD || bInConversation || Distance < 2000.f ? 0.f : Distance < 4000.f ? .1f : .25f;
+	PersonMesh->SetComponentTickInterval(Interval);
+	// Use existing mesh LODs only; do not change imported assets or skeletons.
+	PersonMesh->SetForcedLOD(Interval == 0.f ? 0 : FMath::Min(Interval < .2f ? 2 : 3, PersonMesh->GetNumLODs()));
+}
+
+void AQuestGiverActor::UpdateAnimationLOD()
+{
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Player = PC ? PC->GetPawn() : nullptr;
+	ApplyAnimationLOD(Player ? FVector::Dist(Player->GetActorLocation(), GetActorLocation()) : TNumericLimits<float>::Max());
+}
+
+void AQuestGiverActor::SetRunning(bool bNewRunning)
+{
+	if (bRunning == bNewRunning) return;
+	bRunning = bNewRunning;
+	PlayNPCAnimation(bNewRunning ? RunningAnimation : IdleAnimation);
 }
 
 bool AQuestGiverActor::PlayNPCAnimation(UAnimSequence* Animation)
@@ -53,6 +94,9 @@ bool AQuestGiverActor::PlayNPCAnimation(UAnimSequence* Animation)
 
 void AQuestGiverActor::NotifyConversationStarted()
 {
+	bInConversation = true;
+	bRunning = false;
+	ApplyAnimationLOD(0.f);
 	// Only enable the automatic pair when an idle sequence exists to return to.
 	if (IdleAnimation && PlayNPCAnimation(IdleAnimation)) PlayNPCAnimation(TalkingAnimation);
 	OnConversationStarted();
@@ -60,6 +104,8 @@ void AQuestGiverActor::NotifyConversationStarted()
 
 void AQuestGiverActor::NotifyConversationEnded()
 {
+	bInConversation = false;
 	PlayNPCAnimation(IdleAnimation);
+	UpdateAnimationLOD();
 	OnConversationEnded();
 }

@@ -140,6 +140,7 @@ void AAmbientNPCCharacter::Think()
 	const bool bShouldSleep = !bPopulationEnabled || !PC || FVector::DistSquared(GetActorLocation(), ViewLocation) > FMath::Square(Threshold);
 	if (!bHasSleepState || bShouldSleep != bAsleep) SetSleeping(bShouldSleep);
 	if (State == EAmbientNPCState::Sleeping) return;
+	ApplyDistanceAnimationLOD(FVector::Dist(GetActorLocation(), ViewLocation));
 	if (State != EAmbientNPCState::Waiting && (!IsValid(CurrentPoint) || !CurrentPoint->IsReservedBy(this, SlotIndex)))
 	{
 		LeavePoint(true);
@@ -204,6 +205,18 @@ void AAmbientNPCCharacter::Think()
 		bSpeaking = CurrentPoint->IsSpeakingTurn(SlotIndex, Now);
 	}
 	if (Now >= StateEndTime) LeavePoint(false);
+}
+
+void AAmbientNPCCharacter::ApplyDistanceAnimationLOD(float Distance)
+{
+	const int32 Tier = !bDistanceAnimationLOD || Distance < 2000.f ? 0 : Distance < 4000.f ? 1 : 2;
+	if (Tier == AnimationLODTier) return;
+	AnimationLODTier = Tier;
+	GetMesh()->SetComponentTickInterval(Tier == 0 ? 0.f : Tier == 1 ? .1f : .25f);
+	GetMesh()->SetForcedLOD(Tier == 0 ? 0 : FMath::Min(Tier + 1, GetMesh()->GetNumLODs()));
+	// Keep near-player avoidance responsive; distant locomotion runs at 20/10 Hz.
+	GetCharacterMovement()->SetComponentTickInterval(Tier == 0 ? 0.f : Tier == 1 ? .05f : .1f);
+	GetWorldTimerManager().SetTimer(AnimationTimer, this, &AAmbientNPCCharacter::UpdateAnimation, Tier == 0 ? .1f : Tier == 1 ? .3f : 1.f, true);
 }
 
 bool AAmbientNPCCharacter::IsPlayerInFront() const

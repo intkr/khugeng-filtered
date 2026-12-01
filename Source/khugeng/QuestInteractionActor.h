@@ -34,11 +34,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Quest|Interaction")
 	void CloseDialogue();
 	UFUNCTION(BlueprintCallable, Category="Quest|Interaction")
+	void RejectQuest();
+	bool TryStartConversation(AQuestGiverActor* NPC);
+	bool IsDialogueOpen() const { return bDialogueOpen; }
+	UFUNCTION(BlueprintCallable, Category="Quest|Interaction")
 	void CycleQuest();
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 private:
+	friend class FQuestEncounterDecisionTest;
 	void PollInteraction();
 	void UpdateJournalHUD();
 	void RefreshDialogue();
