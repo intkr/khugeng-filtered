@@ -61,6 +61,7 @@ private:
 	int32 GetIntegerField(TSharedPtr<FJsonObject> Json, FStringView FieldName, int32 Default = 0);
 	double GetNumberField(TSharedPtr<FJsonObject> Json, FStringView FieldName, double Default = 0.0);
 	void SetServerStatusAndStopTimer(EServerStatus Status);
+	bool IsServerHealthy(FHttpResponsePtr Response);
 
 	FProcHandle ServerHandle;
 	FTimerHandle ReadyHandle;

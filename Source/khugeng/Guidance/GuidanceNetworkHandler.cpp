@@ -46,7 +46,7 @@ void UGuidanceNetworkHandler::WaitUntilServerIsReady()
 void UGuidanceNetworkHandler::OnReadyTimeout()
 {
 	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
-	Request->SetVerb(TEXT("POST"));
+	Request->SetVerb(TEXT("GET"));
 	Request->SetURL(FString::Printf(TEXT("http://127.0.0.1:%d/health"), ServerPort));
 	Request->OnProcessRequestComplete().BindUObject(this, &UGuidanceNetworkHandler::OnHealthRequestComplete);
 	Request->ProcessRequest();
@@ -60,14 +60,13 @@ void UGuidanceNetworkHandler::OnHealthRequestComplete(FHttpRequestPtr Request, F
 		return;
 	}
 
-	switch (Request->GetStatus())
+	if (IsServerHealthy(Response))
 	{
-	case EHttpRequestStatus::Succeeded:
 		SetServerStatusAndStopTimer(EServerStatus::Success);
 		UE_LOG(LogTemp, Log, TEXT("server started and running on 127.0.0.1:%d"), ServerPort);
-		break;
-
-	default:
+	}
+	else
+	{
 		RemainingAttempts--;
 		if (RemainingAttempts == 0)
 		{
@@ -76,6 +75,24 @@ void UGuidanceNetworkHandler::OnHealthRequestComplete(FHttpRequestPtr Request, F
 			UE_LOG(LogTemp, Log, TEXT("server started, but is not healthy - killing process"));
 		}
 	}
+}
+
+bool UGuidanceNetworkHandler::IsServerHealthy(FHttpResponsePtr Response)
+{
+	if (!Response.IsValid() || Response->GetResponseCode() != 200)
+	{
+		return false;
+	}
+
+	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Response->GetContentAsString());
+	TSharedPtr<FJsonObject> Json;
+
+	if (!FJsonSerializer::Deserialize(Reader, Json))
+	{
+		return false;
+	}
+
+	return GetStringField(Json, TEXT("status")) == FString("ok");
 }
 
 void UGuidanceNetworkHandler::SetServerStatusAndStopTimer(EServerStatus Status)
