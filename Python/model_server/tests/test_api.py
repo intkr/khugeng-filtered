@@ -154,3 +154,27 @@ def test_external_goal_injection(monkeypatch):
     stale = {"session_id": "TEST", "based_on_sequence": 0, "timestamp": 0.0,
              "mode": "COMMITTED", "goal_id": "Tower", "goal_epoch": 2}
     assert client.post("/v1/intent/state", json=stale).json()["accepted"] is False
+
+
+def test_goal_progress_retreat_then_missing_route(monkeypatch):
+    monkeypatch.setattr(main, "INTENT_SOURCE", "external")
+    post(1)
+    change = {"session_id": "TEST", "based_on_sequence": 1, "timestamp": 1.0,
+              "old_goal_id": None, "new_goal_id": "Tower", "goal_epoch": 1}
+    assert client.post("/v1/intent/goal-changed", json=change).json()["accepted"]
+    for seq in range(2, 10):
+        sample = frame(seq)
+        sample["camera_yaw"] = 90 * seq % 360
+        sample["poi_nav_distance_cm"]["Tower"] = 2000.0 + 200.0 * seq
+        response = client.post("/v1/telemetry", json=sample)
+        assert response.status_code == 200
+    assert response.json()["lostness"] == {
+        "enabled": True, "goal_id": "Tower", "goal_epoch": 1, "lost_score": 1.0,
+        "is_lost": True, "in_grace_period": False, "reason": "evaluated",
+    }
+    missing = frame(10)
+    missing["poi_nav_distance_cm"]["Tower"] = -1.0
+    lostness = client.post("/v1/telemetry", json=missing).json()["lostness"]
+    assert not lostness["enabled"] and not lostness["is_lost"]
+    assert lostness["reason"] == "warming_up"
+    assert post(11)["lostness"]["enabled"] is False

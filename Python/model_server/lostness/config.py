@@ -3,6 +3,7 @@ from enum import Enum
 
 
 class AlgorithmType(str, Enum):
+    GOAL_PROGRESS = "goal_progress"
     MOCK_WEIGHTED = "mock_weighted"
     RANDOM_FOREST = "random_forest"
 
@@ -10,7 +11,7 @@ class AlgorithmType(str, Enum):
 # ============================================================
 # 현재 사용할 알고리즘
 # 이것만 바꾸면 됨
-ALGORITHM = AlgorithmType.MOCK_WEIGHTED
+ALGORITHM = AlgorithmType.GOAL_PROGRESS
 # ============================================================
 
 # ============================================================
@@ -53,7 +54,7 @@ class RandomForestConfig:
 @dataclass(frozen=True)
 class LostnessConfig:
     # 여기서 현재 사용할 알고리즘을 선택
-    algorithm: AlgorithmType = AlgorithmType.MOCK_WEIGHTED
+    algorithm: AlgorithmType = ALGORITHM
 
     # 각 알고리즘 설정값
     mock_weighted: MockWeightedConfig = field(

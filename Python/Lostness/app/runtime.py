@@ -14,6 +14,13 @@ from .types import (
 from .algorithms.base import LostnessAlgorithm
 from .algorithms.mock_weighted import MockWeightedAlgorithm
 from .algorithms.hybrid import HybridAlgorithm
+from .algorithms.goal_progress import GoalProgressAlgorithm
+from .algorithms.dynamic_weighted import DynamicWeightedAlgorithm
+from .algorithms.hybrid_accumulated import HybridAccumulatedAlgorithm
+from .algorithms.hybrid_power import HybridPowerAlgorithm
+from .algorithms.learned_weighted import LearnedWeightedAlgorithm
+from .algorithms.learned_classifier import LearnedClassifierAlgorithm
+from .algorithms.learned_temporal import LearnedTemporalAlgorithm
 
 
 class _Session:
@@ -129,6 +136,21 @@ class LostnessRuntime:
         self,
     ) -> LostnessAlgorithm:
 
+        if self._config.algorithm == AlgorithmType.GOAL_PROGRESS:
+            return GoalProgressAlgorithm()
+
+        if self._config.algorithm == AlgorithmType.DYNAMIC_WEIGHTED:
+            return DynamicWeightedAlgorithm(self._config.dynamic_weighted)
+
+        learned = {
+            AlgorithmType.LEARNED_WEIGHTED: (LearnedWeightedAlgorithm, self._config.learned_weighted),
+            AlgorithmType.LEARNED_CLASSIFIER: (LearnedClassifierAlgorithm, self._config.learned_classifier),
+            AlgorithmType.LEARNED_TEMPORAL: (LearnedTemporalAlgorithm, self._config.learned_temporal),
+        }
+        if self._config.algorithm in learned:
+            algorithm, config = learned[self._config.algorithm]
+            return algorithm(config)
+
         if (
             self._config.algorithm
             == AlgorithmType.MOCK_WEIGHTED
@@ -140,6 +162,16 @@ class LostnessRuntime:
         if self._config.algorithm == AlgorithmType.HYBRID:
             return HybridAlgorithm(
                 self._config.hybrid
+            )
+
+        if self._config.algorithm == AlgorithmType.HYBRID_ACCUMULATED:
+            return HybridAccumulatedAlgorithm(
+                self._config.hybrid_accumulated
+            )
+
+        if self._config.algorithm == AlgorithmType.HYBRID_POWER:
+            return HybridPowerAlgorithm(
+                self._config.hybrid_power
             )
 
         if (

@@ -3,15 +3,22 @@ from enum import Enum
 
 
 class AlgorithmType(str, Enum):
+    GOAL_PROGRESS = "goal_progress"
     MOCK_WEIGHTED = "mock_weighted"
     RANDOM_FOREST = "random_forest"
     HYBRID = "hybrid"
+    DYNAMIC_WEIGHTED = "dynamic_weighted"
+    HYBRID_ACCUMULATED = "hybrid_accumulated"
+    HYBRID_POWER = "hybrid_power"
+    LEARNED_WEIGHTED = "learned_weighted"
+    LEARNED_CLASSIFIER = "learned_classifier"
+    LEARNED_TEMPORAL = "learned_temporal"
 
 
 # ============================================================
 # 현재 사용할 알고리즘
 # 이것만 바꾸면 됨
-ALGORITHM = AlgorithmType.HYBRID
+ALGORITHM = AlgorithmType.GOAL_PROGRESS
 # ============================================================
 
 # ============================================================
@@ -77,6 +84,16 @@ class HybridConfig:
     # Decision
     lost_threshold: float = 0.60
 
+@dataclass(frozen=True)
+class DynamicWeightedConfig:
+    model_path: str = "models/lostness_dynamic_weights.json"
+
+
+@dataclass(frozen=True)
+class LearnedModelConfig:
+    model_path: str = "models/lostness_random_forest.joblib"
+
+
 # ============================================================
 @dataclass(frozen=True)
 class LostnessConfig:
@@ -93,5 +110,23 @@ class LostnessConfig:
     )
 
     hybrid: HybridConfig = field(
-    default_factory=HybridConfig
+        default_factory=HybridConfig
     )
+
+    hybrid_accumulated: HybridConfig = field(
+        default_factory=HybridConfig
+    )
+
+    hybrid_power: HybridConfig = field(
+        default_factory=HybridConfig
+    )
+
+    learned_weighted: LearnedModelConfig = field(
+        default_factory=lambda: LearnedModelConfig("models/lostness_weights.json")
+    )
+    learned_classifier: LearnedModelConfig = field(default_factory=LearnedModelConfig)
+    learned_temporal: LearnedModelConfig = field(
+        default_factory=lambda: LearnedModelConfig("models/lostness_temporal_forest.joblib")
+    )
+
+    dynamic_weighted: DynamicWeightedConfig = field(default_factory=DynamicWeightedConfig)

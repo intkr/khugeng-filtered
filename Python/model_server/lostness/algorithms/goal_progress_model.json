@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "features": [
+    "retreat_from_best",
+    "remaining_route_fraction",
+    "remaining_route_log_m",
+    "route_progress_8s",
+    "winding_8s",
+    "camera_turn_rate_8s",
+    "stopped_fraction_8s",
+    "route_progress_24s",
+    "winding_24s",
+    "camera_turn_rate_24s",
+    "stopped_fraction_24s"
+  ],
+  "intercept": -10.136843411059425,
+  "weights": [
+    0.25090084027255,
+    0.0,
+    1.5335394343365707,
+    0.0,
+    0.292229977386433,
+    0.0,
+    0.49786568422923827,
+    0.0,
+    0.6272838836695462,
+    1.2116622715640695,
+    1.202731218441462
+  ]
+}

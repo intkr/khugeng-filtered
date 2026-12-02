@@ -12,6 +12,7 @@ from .types import (
 )
 
 from .algorithms.base import LostnessAlgorithm
+from .algorithms.goal_progress import GoalProgressAlgorithm
 from .algorithms.mock_weighted import MockWeightedAlgorithm
 
 
@@ -127,6 +128,9 @@ class LostnessRuntime:
     def _create_algorithm(
         self,
     ) -> LostnessAlgorithm:
+
+        if self._config.algorithm == AlgorithmType.GOAL_PROGRESS:
+            return GoalProgressAlgorithm()
 
         if (
             self._config.algorithm
