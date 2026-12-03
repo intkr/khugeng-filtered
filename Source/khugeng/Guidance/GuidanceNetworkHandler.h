@@ -47,8 +47,6 @@ public:
 	FGuidanceResponseReceived GuianceResponseReceived;
 
 private:
-	void LaunchServer();
-	bool bLaunchAttempted = false;
 	void WaitUntilServerIsReady();
 	UFUNCTION()
 	void OnReadyTimeout();
