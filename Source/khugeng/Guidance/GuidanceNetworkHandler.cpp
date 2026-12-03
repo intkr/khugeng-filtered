@@ -9,8 +9,16 @@
 
 void UGuidanceNetworkHandler::StartServer()
 {
-	FString URL = TEXT("uvicorn");
-	FString Parameters = FString::Printf(TEXT("app.main:app --host 127.0.0.1 --port %d --reload"), ServerPort);
+	bLaunchAttempted = false;
+	WaitUntilServerIsReady();
+	OnReadyTimeout();
+}
+
+void UGuidanceNetworkHandler::LaunchServer()
+{
+	bLaunchAttempted = true;
+	FString URL = TEXT("python");
+	FString Parameters = FString::Printf(TEXT("-m uvicorn app.main:app --host 127.0.0.1 --port %d"), ServerPort);
 	const FString ServerDirectory = FPaths::ConvertRelativePathToFull(
 		FPaths::Combine(FPaths::ProjectDir(), TEXT("Python/model_server")));
 
@@ -18,7 +26,7 @@ void UGuidanceNetworkHandler::StartServer()
 	
 	if (ServerHandle.IsValid())
 	{
-		WaitUntilServerIsReady();
+		UE_LOG(LogTemp, Log, TEXT("Model server process launched; waiting for health response"));
 	}
 	else
 	{
@@ -67,6 +75,10 @@ void UGuidanceNetworkHandler::OnHealthRequestComplete(FHttpRequestPtr Request, F
 	}
 	else
 	{
+		if (!bLaunchAttempted)
+		{
+			LaunchServer();
+		}
 		RemainingAttempts--;
 		if (RemainingAttempts == 0)
 		{

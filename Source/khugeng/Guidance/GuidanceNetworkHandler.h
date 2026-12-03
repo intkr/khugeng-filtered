@@ -47,6 +47,8 @@ public:
 	FGuidanceResponseReceived GuianceResponseReceived;
 
 private:
+	void LaunchServer();
+	bool bLaunchAttempted = false;
 	void WaitUntilServerIsReady();
 	UFUNCTION()
 	void OnReadyTimeout();
@@ -68,6 +70,6 @@ private:
 
 	const int32 MaximumConnectionAttempts = 20;
 	int32 RemainingAttempts;
-	EServerStatus ServerStatus;
+	EServerStatus ServerStatus = EServerStatus::Failure;
 	int32 ServerPort = 8008;
 };

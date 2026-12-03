@@ -38,6 +38,10 @@ AAmbientNPCCharacter::AAmbientNPCCharacter()
 void AAmbientNPCCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	// LOD movement ticks can include a frame hitch. Keep small simulation steps,
+	// but allow enough bounded catch-up iterations instead of an oversized final step.
+	GetCharacterMovement()->MaxSimulationIterations = FMath::Max(
+		GetCharacterMovement()->MaxSimulationIterations, 16);
 	Random.Initialize(RandomSeed);
 	const float Variation = FMath::Clamp(SpeedVariation, 0.f, 0.3f);
 	GetCharacterMovement()->MaxWalkSpeed = FMath::Max(20.f, MoveSpeed) * Random.FRandRange(1.f - Variation, 1.f + Variation);
