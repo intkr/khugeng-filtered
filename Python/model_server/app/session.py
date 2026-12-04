@@ -45,7 +45,9 @@ class Session:
             self._intent_src = predictor
             for_session = getattr(predictor, "for_session", None)
             self._intent_model = for_session() if for_session else predictor
-        mode = self._intent_model.predict(self.current_features())
+        now = self.window[-1].timestamp if self.window else 0.0
+        goal_dist = features._goal_dist(self.window[-1], self.goal_id) if (self.window and self.goal_id) else None
+        mode = self._intent_model.predict(self.current_features(), now=now, goal_distance_cm=goal_dist)
         if mode == "COMMITTED":
             candidate = features.candidate_goal(self.window)
             if candidate is not None and candidate != self.goal_id:
@@ -55,7 +57,7 @@ class Session:
         elif mode == "EXPLORING":
             self.mode = "EXPLORING"                  # 기준 Goal은 유지
         else:
-            raise ValueError(f"알 수 없는 Intent 라벨: {label!r}")
+            raise ValueError(f"알 수 없는 Intent 라벨: {mode!r}")
         return self.intent()
 
     # ---- Goal 변경: model / external 공통 경로 ----
