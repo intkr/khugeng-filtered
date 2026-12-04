@@ -13,7 +13,8 @@
     "backtrack_ratio_max": 0.3
   },
   "hybrid": {
-    "poi_timeout_sec": 10.0,
-    "near_goal_cm": 300.0
+    "near_goal_cm": 300.0,
+    "no_progress_max_sec": 10.0,
+    "heading_change_max_deg": 360.0
   }
 }

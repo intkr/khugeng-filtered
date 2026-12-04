@@ -11,17 +11,18 @@ class FixedPredictor:
     def __init__(self, label):
         self.label = label
 
-    def predict(self, feats, now=None, goal_distance_cm=None):
+    def predict(self, feats, now=None, goal_distance_cm=None, nearest_poi_nav_distance_cm=None):
         return self.label
 
 
-def frame(seq, sid="TEST"):
-    """Tower 쪽으로 초당 100cm씩 다가가는 frame"""
+def frame(seq, sid="TEST", objective="Tower"):
+    """Tower 쪽으로 초당 100cm씩 다가가는 frame. objective는 추적 중인 퀘스트 목표(Goal의 출처)."""
     return {"session_id": sid, "sequence": seq, "timestamp": float(seq),
             "position": {"x": 100.0 * seq, "y": 0, "z": 0},
             "velocity_cm_s": {"x": 100.0, "y": 0, "z": 0},
             "camera_yaw": 0, "camera_pitch": 0,
             "region_id": "Forest_North",
+            "current_objective_id": objective,
             "poi_nav_distance_cm": {"Tower": 2000.0 - 100.0 * seq, "Ruins": 3000.0}}
 
 
@@ -66,7 +67,7 @@ def test_bad_json():
 
 
 def test_exploring_disabled():
-    res = post(1)                                        # 1 frame으로는 Goal 후보 없음
+    res = client.post("/v1/telemetry", json=frame(1, objective="")).json()   # 추적 퀘스트 없음 = 목표 없음
     assert res["intent"] == {"mode": "EXPLORING", "goal_id": None, "goal_epoch": 0}
     assert res["lostness"]["enabled"] is False and res["lostness"]["reason"] == "exploring"
 
@@ -80,7 +81,12 @@ def test_goal_change_grace():
 
 
 def test_warming_up_then_evaluated():
-    results = {seq: post(seq) for seq in range(1, 9)}   # seq2(t=2)에 Goal 확정 → grace는 t<7
+    # seq1은 추적 퀘스트 없음, seq2(t=2)부터 Tower 추적 → Goal 확정 시점 t=2, grace는 t<7
+    results = {}
+    for seq in range(1, 9):
+        r = client.post("/v1/telemetry", json=frame(seq, objective="" if seq == 1 else "Tower"))
+        assert r.status_code == 200
+        results[seq] = r.json()
     assert results[6]["lostness"]["in_grace_period"] is True
     assert results[7]["lostness"]["reason"] == "warming_up"      # window 5초 < 6초
     last = results[8]["lostness"]
@@ -119,6 +125,27 @@ def test_exploring_detour_target_does_not_take_goal(monkeypatch):
     s = main.store.find("TEST")
     assert s.goal_id == "Tower" and s.goal_epoch == 1
     assert s.current_features()["other_poi_approach_rate"] > 0  # 배회 신호가 Tower 기준으로 유지됨
+
+
+def test_goal_follows_tracked_quest_not_poi_distances():
+    # 두 POI가 번갈아 가까워져도(candidate_goal이 흔들리는 상황) 추적 퀘스트 Tower가 Goal로 유지돼야 한다
+    post(1); post(2)
+    for seq in range(3, 12):
+        f = frame(seq)
+        near_ruins = (seq % 4) in (2, 3)
+        f["poi_nav_distance_cm"] = {"Tower": 1800.0 - 30.0 * seq - (200 if near_ruins else 0),
+                                    "Ruins": 1000.0 - 30.0 * seq + (200 if near_ruins else 0)}
+        assert client.post("/v1/telemetry", json=f).status_code == 200
+    s = main.store.find("TEST")
+    assert s.goal_id == "Tower" and s.goal_epoch == 1
+
+
+def test_goal_switches_when_tracked_quest_changes():
+    post(1); post(2)                                     # Tower 추적
+    f = frame(3, objective="Ruins")
+    assert client.post("/v1/telemetry", json=f).status_code == 200
+    s = main.store.find("TEST")
+    assert s.goal_id == "Ruins" and s.goal_epoch == 2
 
 
 def test_reset_reproducible():

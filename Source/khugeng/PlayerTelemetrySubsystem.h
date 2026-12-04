@@ -45,6 +45,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Objective", meta=(ClampMin="0.1", ClampMax="10.0"))
 	float NavigationQueryRateHz = 1.0f;
 
+	/** Upper bound on NavMesh path queries for non-objective POIs per refresh. Nearest-first by straight line. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Objective", meta=(ClampMin="0", ClampMax="50"))
+	int32 MaxPoiNavQueriesPerRefresh = 3;
+
 	/** Session identifiers are captured when a new recording starts. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Session")
 	FString ParticipantId;

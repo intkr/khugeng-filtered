@@ -551,27 +551,43 @@ void UPlayerTelemetrySubsystem::RefreshPoiNavigationDistances(const FVector& Pla
 
 	UWorld* World = GetWorld();
 	if (!World || !PlayerPawn) return;
+
+	// Path queries are synchronous on the game thread and expensive, so only the POIs closest in a
+	// straight line are queried, nearest first, capped at MaxPoiNavQueriesPerRefresh per refresh.
+	struct FPoiCandidate { AQuestObjectiveActor* Poi; FString Id; double StraightCm; };
+	TArray<FPoiCandidate> Candidates;
 	for (TActorIterator<AQuestObjectiveActor> It(World); It; ++It)
 	{
 		AQuestObjectiveActor* Poi = *It;
 		const FString PoiId = Poi->ObjectiveId.ToString();
 		if (PoiId.IsEmpty()) continue;
+		Candidates.Add({Poi, PoiId, FVector::Distance(PlayerLocation, Poi->GetActorLocation())});
+	}
+	Candidates.Sort([](const FPoiCandidate& A, const FPoiCandidate& B) { return A.StraightCm < B.StraightCm; });
 
+	int32 Queries = 0;
+	for (const FPoiCandidate& C : Candidates)
+	{
 		double Distance = -1.0;
-		if (Poi == ObjectiveActor.Get())
+		if (C.Poi == ObjectiveActor.Get())
 		{
-			// Same query as the CSV objective value: reuse it so the two never disagree.
+			// Same query as the CSV objective value: reuse it, no extra path query.
 			Distance = CachedNavigationDistanceCm;
 		}
-		else
+		else if (Queries < MaxPoiNavQueriesPerRefresh)
 		{
+			++Queries;
 			FString Status;
 			FVector Goal = FVector::ZeroVector;
 			bool bHasGoal = false;
-			Distance = MeasureNavigationDistance(Poi, PlayerLocation, Poi->GetActorLocation(), PlayerPawn, Status, Goal, bHasGoal);
+			Distance = MeasureNavigationDistance(C.Poi, PlayerLocation, C.Poi->GetActorLocation(), PlayerPawn, Status, Goal, bHasGoal);
+		}
+		else
+		{
+			continue;
 		}
 		// Failed queries are omitted, never zero-filled.
-		if (Distance >= 0) CachedPoiNavDistances.Add(PoiId, Distance);
+		if (Distance >= 0) CachedPoiNavDistances.Add(C.Id, Distance);
 	}
 }
 

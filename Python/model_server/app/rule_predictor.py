@@ -116,7 +116,8 @@ class RuleBasedPredictor:
         """결정 리스트 1번(배회 후보) AND NOT 2번(거부권)."""
         return all(self._explore_conditions(f)) and not self._vetoed(f)
 
-    def predict(self, features: dict, now: float | None = None, goal_distance_cm: float | None = None) -> str:   # 인터페이스 통일용 (미사용)
+    def predict(self, features: dict, now: float | None = None, goal_distance_cm: float | None = None,
+                nearest_poi_nav_distance_cm: float | None = None) -> str:   # 인터페이스 통일용 (미사용)
         # 결정 리스트 (위에서부터 순서대로):
         #   1. 배회 후보   2. 거부권(veto)이면 1번 취소   3. 목표 진행   4. 기본값 COMMITTED
         # 우선순위: 1·2를 통과하면 3번 목표 진행 조건보다 배회가 우선한다.
