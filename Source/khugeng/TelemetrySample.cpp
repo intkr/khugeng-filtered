@@ -54,6 +54,7 @@ FString FPlayerTelemetrySample::ToJson() const
 	O->SetStringField(TEXT("region_id"), RegionId);
 	auto Distances = MakeShared<FJsonObject>();
 	// A failed query is missing data, never a straight-line substitute or a zero distance.
+	for (const TPair<FString, double>& Poi : PoiNavDistances) Distances->SetNumberField(Poi.Key, Poi.Value);
 	if (!ObjectiveId.IsEmpty() && NavDistance >= 0) Distances->SetNumberField(ObjectiveId, NavDistance);
 	O->SetObjectField(TEXT("poi_nav_distance_cm"), Distances);
 	O->SetNumberField(TEXT("objective_distance_cm"), StraightDistance);

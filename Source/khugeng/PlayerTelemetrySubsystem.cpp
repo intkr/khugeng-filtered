@@ -18,6 +18,7 @@
 #include "Misc/Paths.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
+#include "EngineUtils.h"
 #include "TelemetrySample.h"
 #include "TelemetryControlActor.h"
 #include "QuestActor.h"
@@ -425,6 +426,7 @@ void UPlayerTelemetrySubsystem::RecordSample()
 	const double NavigationDistance = bHasObjective
 		? ResolveNavigationDistance(PlayerLocation, CurrentObjectiveLocation, PlayerPawn)
 		: -1.0;
+	RefreshPoiNavigationDistances(PlayerLocation, PlayerPawn);
 	const FRotator CameraRotation = PlayerController->PlayerCameraManager
 		? PlayerController->PlayerCameraManager->GetCameraRotation()
 		: PlayerController->GetControlRotation();
@@ -436,6 +438,7 @@ void UPlayerTelemetrySubsystem::RecordSample()
 	Sample.Elapsed = ElapsedSeconds; Sample.WorldElapsed = World->GetTimeSeconds();
 	Sample.Position = PlayerLocation; Sample.Velocity = PlayerPawn->GetVelocity(); Sample.Camera = CameraRotation;
 	Sample.StraightDistance = ObjectiveDistance; Sample.NavDistance = NavigationDistance;
+	Sample.PoiNavDistances = CachedPoiNavDistances;
 	Sample.TotalDistance = TotalDistanceCentimeters;
 	Sample.QuestName = CurrentQuestName; Sample.ObjectiveId = CurrentObjectiveId; Sample.ObjectiveName = CurrentObjectiveName;
 	Sample.bQuestCompleted = bCurrentQuestCompleted; Sample.RegionId = CurrentRegionId;
@@ -487,20 +490,28 @@ double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& Playe
 
 	bNavigationQueryValid = true;
 	LastNavigationQuerySeconds = Now;
-	CachedNavigationDistanceCm = -1.0;
-	bHasCachedNavGoal = false;
-	CachedNavStatus = TEXT("no_nav_data");
+	CachedNavigationDistanceCm = MeasureNavigationDistance(ObjectiveActor.Get(), PlayerLocation, GoalLocation, PlayerPawn,
+		CachedNavStatus, CachedNavGoal, bHasCachedNavGoal);
+	return CachedNavigationDistanceCm;
+}
+
+double UPlayerTelemetrySubsystem::MeasureNavigationDistance(AActor* Target, const FVector& PlayerLocation, const FVector& GoalLocation,
+	APawn* PlayerPawn, FString& OutStatus, FVector& OutGoal, bool& bOutHasGoal)
+{
+	OutStatus = TEXT("no_nav_data");
+	bOutHasGoal = false;
+	double Distance = -1.0;
 	UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
-	if (!Nav || !Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate)) return -1;
-	const AQuestObjectiveActor* Objective = Cast<AQuestObjectiveActor>(ObjectiveActor.Get());
+	if (!Nav || !Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate) || !PlayerPawn) return -1;
+	const AQuestObjectiveActor* Objective = Cast<AQuestObjectiveActor>(Target);
 	if (Objective && !Objective->bUseNavigationGoal)
 	{
-		if (Objective->FindReachableNavigationGoal(PlayerPawn, CachedNavGoal, CachedNavigationDistanceCm, true))
+		if (Objective->FindReachableNavigationGoal(PlayerPawn, OutGoal, Distance, true))
 		{
-			bHasCachedNavGoal = true;
+			bOutHasGoal = true;
 		}
-		CachedNavStatus = Objective->GetNavigationPathStatus();
-		return CachedNavigationDistanceCm;
+		OutStatus = Objective->GetNavigationPathStatus();
+		return Distance;
 	}
 	const FVector Goal = Objective ? Objective->GetNavigationGoalLocation() : GoalLocation;
 	const FVector Extent = Objective ? Objective->NavigationProjectionExtent.GetAbs() : FVector(100,100,250);
@@ -508,27 +519,66 @@ double UPlayerTelemetrySubsystem::ResolveNavigationDistance(const FVector& Playe
 	const FNavAgentProperties& Agent = PlayerPawn->GetNavAgentPropertiesRef();
 	if (!Nav->ProjectPointToNavigation(PlayerLocation, StartNav, FVector(100,100,250), &Agent))
 	{
-		CachedNavStatus = TEXT("start_off_navmesh"); return -1;
+		OutStatus = TEXT("start_off_navmesh"); return -1;
 	}
 	if (!Nav->ProjectPointToNavigation(Goal, GoalNav, Extent, &Agent))
 	{
-		CachedNavStatus = TEXT("goal_off_navmesh"); return -1;
+		OutStatus = TEXT("goal_off_navmesh"); return -1;
 	}
-	CachedNavGoal = GoalNav.Location; bHasCachedNavGoal = true;
+	OutGoal = GoalNav.Location; bOutHasGoal = true;
 	const UNavigationPath* Path = Nav->FindPathToLocationSynchronously(GetWorld(), StartNav.Location, GoalNav.Location, PlayerPawn);
-	if (!Path || !Path->IsValid()) CachedNavStatus = TEXT("path_failed");
-	else if (Path->IsPartial()) CachedNavStatus = TEXT("partial_path");
+	if (!Path || !Path->IsValid()) OutStatus = TEXT("path_failed");
+	else if (Path->IsPartial()) OutStatus = TEXT("partial_path");
 	else
 	{
-		CachedNavigationDistanceCm = Path->GetPathLength();
-		CachedNavStatus = TEXT("valid");
+		Distance = Path->GetPathLength();
+		OutStatus = TEXT("valid");
 	}
-	return CachedNavigationDistanceCm;
+	return Distance;
+}
+
+void UPlayerTelemetrySubsystem::RefreshPoiNavigationDistances(const FVector& PlayerLocation, APawn* PlayerPawn)
+{
+	const double Now = FPlatformTime::Seconds();
+	const double QueryInterval = 1.0 / FMath::Clamp(NavigationQueryRateHz, 0.1f, 10.0f);
+	if (bPoiNavigationValid && Now - LastPoiNavigationQuerySeconds < QueryInterval)
+	{
+		return;
+	}
+	bPoiNavigationValid = true;
+	LastPoiNavigationQuerySeconds = Now;
+	CachedPoiNavDistances.Reset();
+
+	UWorld* World = GetWorld();
+	if (!World || !PlayerPawn) return;
+	for (TActorIterator<AQuestObjectiveActor> It(World); It; ++It)
+	{
+		AQuestObjectiveActor* Poi = *It;
+		const FString PoiId = Poi->ObjectiveId.ToString();
+		if (PoiId.IsEmpty()) continue;
+
+		double Distance = -1.0;
+		if (Poi == ObjectiveActor.Get())
+		{
+			// Same query as the CSV objective value: reuse it so the two never disagree.
+			Distance = CachedNavigationDistanceCm;
+		}
+		else
+		{
+			FString Status;
+			FVector Goal = FVector::ZeroVector;
+			bool bHasGoal = false;
+			Distance = MeasureNavigationDistance(Poi, PlayerLocation, Poi->GetActorLocation(), PlayerPawn, Status, Goal, bHasGoal);
+		}
+		// Failed queries are omitted, never zero-filled.
+		if (Distance >= 0) CachedPoiNavDistances.Add(PoiId, Distance);
+	}
 }
 
 void UPlayerTelemetrySubsystem::InvalidateNavigationDistance()
 {
 	bNavigationQueryValid = false;
+	bPoiNavigationValid = false;
 	bHasCachedNavGoal = false;
 	CachedNavStatus = TEXT("not_queried");
 	CachedNavigationDistanceCm = -1.0;

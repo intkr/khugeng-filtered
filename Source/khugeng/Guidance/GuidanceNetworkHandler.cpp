@@ -6,6 +6,51 @@
 #include "Json.h"
 
 #include "GuidanceUtils.h"
+#include "Guidance/GuidanceModelSettings.h"
+
+#include "HAL/PlatformMisc.h"
+#include "Engine/Engine.h"
+
+#if !UE_BUILD_SHIPPING
+namespace
+{
+	// 같은 Key로 표시하면 이전 메시지가 tick마다 갱신된다.
+	constexpr int32 TickDebugKey = 7300;
+	constexpr float TickDebugSeconds = 1.0f;
+
+	// 서버가 보낸 TickResponse를 좌측 상단에 표시한다 (Shipping 빌드에서는 표시하지 않음).
+	void ShowTickOnScreen(const FGuidanceTickResponse& Response)
+	{
+		if (!GEngine)
+		{
+			return;
+		}
+
+		const TCHAR* Mode = Response.Intent.Mode == EGuidanceIntentMode::Committed ? TEXT("COMMITTED") : TEXT("EXPLORING");
+		const FString GoalId = Response.Intent.bHasGoalId ? Response.Intent.GoalId : TEXT("null");
+		const FString LostGoalId = Response.Lostness.bHasGoalId ? Response.Lostness.GoalId : TEXT("null");
+		const FString Reason = Response.Lostness.bHasReason ? Response.Lostness.Reason : TEXT("null");
+
+		const FString Text = FString::Printf(TEXT("[TickResponse]\nsequence: %lld\nintent.mode: %s\nintent.goal_id: %s\nintent.goal_epoch: %d\nlostness.enabled: %s\nlostness.goal_id: %s\nlostness.lost_score: %g\nlostness.is_lost: %s\nlostness.in_grace_period: %s\nlostness.reason: %s"),
+			Response.Sequence,
+			Mode,
+			*GoalId,
+			Response.Intent.GoalEpoch,
+			Response.Lostness.bEnabled ? TEXT("true") : TEXT("false"),
+			*LostGoalId,
+			Response.Lostness.LostScore,
+			Response.Lostness.bIsLost ? TEXT("true") : TEXT("false"),
+			Response.Lostness.bInGracePeriod ? TEXT("true") : TEXT("false"),
+			*Reason);
+
+		GEngine->AddOnScreenDebugMessage(
+			TickDebugKey,
+			TickDebugSeconds,
+			Response.Lostness.bIsLost ? FColor::Red : FColor::Green,
+			Text);
+	}
+}
+#endif
 
 void UGuidanceNetworkHandler::StartServer()
 {
@@ -13,6 +58,15 @@ void UGuidanceNetworkHandler::StartServer()
 	FString Parameters = FString::Printf(TEXT("-m uvicorn app.main:app --host 127.0.0.1 --port %d"), ServerPort);
 	const FString ServerDirectory = FPaths::ConvertRelativePathToFull(
 		FPaths::Combine(FPaths::ProjectDir(), TEXT("Python/model_server")));
+
+	// 에디터 설정(Project Settings > Plugins > Guidance Models)을 서버 프로세스 환경변수로 넘긴다.
+	// 자식 프로세스는 현재 환경을 상속받으므로 CreateProc 전에 설정해야 한다.
+	const UGuidanceModelSettings* Settings = GetDefault<UGuidanceModelSettings>();
+	const FString IntentModel = Settings->GetIntentModelEnvValue();
+	const FString LostnessAlgorithm = Settings->GetLostnessAlgorithmEnvValue();
+	FPlatformMisc::SetEnvironmentVar(TEXT("INTENT_MODEL"), *IntentModel);
+	FPlatformMisc::SetEnvironmentVar(TEXT("LOSTNESS_ALGORITHM"), *LostnessAlgorithm);
+	UE_LOG(LogTemp, Log, TEXT("guidance models: intent=%s, lostness=%s"), *IntentModel, *LostnessAlgorithm);
 
 	ServerHandle = FPlatformProcess::CreateProc(*URL, *Parameters, true, true, true, nullptr, 0, *ServerDirectory, nullptr);
 	
@@ -164,6 +218,9 @@ FGuidanceTickResponse UGuidanceNetworkHandler::ParseResponse(FString Content)
 	Response.Sequence = GetIntegerField(Json, TEXT("sequence"));
 	Response.Intent = ParseIntent(Json->GetObjectField(TEXT("intent")));
 	Response.Lostness = ParseLostness(Json->GetObjectField(TEXT("lostness")));
+#if !UE_BUILD_SHIPPING
+	ShowTickOnScreen(Response);
+#endif
 	return Response;
 }
 
