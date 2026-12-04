@@ -11,5 +11,9 @@
   "progress": {
     "progress_rate_min_cm_s": 0.0,
     "backtrack_ratio_max": 0.3
+  },
+  "hybrid": {
+    "poi_timeout_sec": 10.0,
+    "near_goal_cm": 300.0
   }
 }

@@ -11,7 +11,7 @@ class FixedPredictor:
     def __init__(self, label):
         self.label = label
 
-    def predict(self, feats):
+    def predict(self, feats, now=None, goal_distance_cm=None):
         return self.label
 
 

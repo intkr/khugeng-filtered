@@ -5,7 +5,8 @@ from fastapi import FastAPI, HTTPException
 from .schemas import TelemetryFrame, TickResponse, IntentState, GoalChanged, IntentAck
 from .session import SessionStore
 from .predictor import IntentPredictor
-from .rule_predictor import RuleBasedPredictor
+from .rule_predictor import RuleBasedPredictor, load_rule_config
+from .hybrid_predictor import HybridPredictor
 
 
 def _check_choice(name: str, value: str, choices: tuple[str, ...]) -> str:
@@ -18,11 +19,15 @@ def make_predictor(source: str, model: str):
     """external이면 INTENT_MODEL과 무관하게 None (기존 동작)."""
     if source != "model":
         return None
-    return RuleBasedPredictor() if model == "rule" else IntentPredictor()
+    if model == "rule":
+        return RuleBasedPredictor()
+    if model == "hybrid":
+        return HybridPredictor(IntentPredictor(), config=load_rule_config())
+    return IntentPredictor()
 
 
 INTENT_SOURCE = _check_choice("INTENT_SOURCE", os.getenv("INTENT_SOURCE", "model"), ("model", "external"))
-INTENT_MODEL = _check_choice("INTENT_MODEL", os.getenv("INTENT_MODEL", "rf"), ("rf", "rule"))
+INTENT_MODEL = _check_choice("INTENT_MODEL", os.getenv("INTENT_MODEL", "hybrid"), ("rf", "rule", "hybrid"))
 
 app = FastAPI()
 store = SessionStore()                                 # 서버가 켜져 있는 동안 메모리에 유지
