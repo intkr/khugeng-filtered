@@ -14,6 +14,7 @@ from ..app.config import HybridConfig
 from ..app.types import IntentMode, IntentState, TelemetryFrame, Vec3
 
 TIME_COLUMN = "session_elapsed_seconds"
+SAMPLE_SECONDS = 0.5
 SPEED_COLUMNS = [f"velocity_{axis}_cm_s" for axis in "xyz"]
 REQUIRED = [TIME_COLUMN, "current_objective_id", "camera_yaw_deg", "camera_pitch_deg",
             *[f"player_{axis}_cm" for axis in "xyz"]]
@@ -60,10 +61,21 @@ def lost_membership(rows, times, lost_paths):
     return marked
 
 
-def prepare(source, lost_paths, *, normal_outside_lost=False, sample_seconds=1.0,
-            legacy=False, hybrid_config=None):
+def sampled_indices(times, sample_seconds=SAMPLE_SECONDS):
     if not math.isfinite(sample_seconds) or sample_seconds <= 0:
         raise ValueError("sample_seconds must be positive")
+    target = times[0]
+    previous = -1
+    while target <= times[-1] + 1e-9:
+        index = bisect.bisect_right(times, target + 1e-9) - 1
+        if index != previous:
+            yield index
+            previous = index
+        target += sample_seconds
+
+
+def prepare(source, lost_paths, *, normal_outside_lost=False, sample_seconds=SAMPLE_SECONDS,
+            legacy=False, hybrid_config=None):
     rows, times = read_rows(source)
     if source.resolve() in {p.resolve() for p in lost_paths}:
         raise ValueError("Full CSV and lost CSV must be distinct files")
@@ -87,15 +99,7 @@ def prepare(source, lost_paths, *, normal_outside_lost=False, sample_seconds=1.0
     previous_goal = None
     epoch = 0
     samples = []
-    target = times[0]
-    selected = []
-    while target <= times[-1] + 1e-9:
-        index = bisect.bisect_right(times, target + 1e-9) - 1
-        if not selected or selected[-1] != index:
-            selected.append(index)
-        target += sample_seconds
-
-    for sequence, index in enumerate(selected):
+    for sequence, index in enumerate(sampled_indices(times, sample_seconds)):
         row = rows[index]
         timestamp = times[index]
         goal = row["current_objective_id"].strip() or None
@@ -142,7 +146,7 @@ def main():
     parser.add_argument("--lost-csv", nargs="*", default=[], type=Path)
     parser.add_argument("--normal-outside-lost", action="store_true",
                         help="Confirm all unmarked samples in this full session are normal")
-    parser.add_argument("--sample-seconds", type=float, default=1.0)
+    parser.add_argument("--sample-seconds", type=float, default=SAMPLE_SECONDS)
     parser.add_argument("--legacy", action="store_true", help="Historical CSV inspection only")
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()

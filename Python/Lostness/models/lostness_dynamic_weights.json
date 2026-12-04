@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "method": "dynamic_weights",
+  "feature_names": [
+    "E",
+    "H",
+    "R",
+    "traveled_window_cm",
+    "net_progress_cm",
+    "speed_cm_s",
+    "camera_pitch_deg"
+  ],
+  "hybrid_config": {
+    "window_seconds": 20.0,
+    "minimum_window_seconds": 6.0,
+    "grace_seconds": 5.0,
+    "stop_speed_cm_s": 10.0,
+    "movement_epsilon_cm": 1.0,
+    "revisit_radius_cm": 300.0,
+    "departure_radius_cm": 900.0,
+    "anchor_spacing_cm": 400.0,
+    "revisit_min_elapsed_seconds": 8.0,
+    "revisit_min_travel_cm": 1000.0,
+    "revisit_full_count": 3,
+    "max_anchors": 2000,
+    "weight_efficiency": 0.45,
+    "weight_hesitation": 0.4,
+    "weight_revisit": 0.15,
+    "lost_threshold": 0.6
+  },
+  "sample_seconds": 0.5,
+  "threshold": 0.5,
+  "mean": [
+    0.49479162098255774,
+    0.027833380091286188,
+    0.08343313373253482,
+    10401.825914637979,
+    4220.116864669161,
+    567.0226438673163,
+    -18.16903392475047
+  ],
+  "scale": [
+    0.35980567221723797,
+    0.09732038104363673,
+    0.2676099646256944,
+    2254.1595792243593,
+    5997.926737564061,
+    127.69097614351782,
+    6.954243845627288
+  ],
+  "gate_weights": [
+    [
+      -0.11336837093075432,
+      -0.7219937325114983,
+      -0.38926339676540817,
+      0.16743288880297783,
+      -0.32884225554211427,
+      0.09765921826863672,
+      0.6956207656478185
+    ],
+    [
+      0.7942926571325792,
+      -0.4390528595503825,
+      -0.58686609672839,
+      -0.6738903520112115,
+      -0.5503637270703012,
+      0.0705197033647972,
+      -0.6470196752883747
+    ],
+    [
+      -0.6809242862018295,
+      1.161046592061886,
+      0.9761294934937792,
+      0.5064574632082346,
+      0.8792059826124116,
+      -0.16817892163342843,
+      -0.048601090359446195
+    ]
+  ],
+  "gate_bias": [
+    0.7090926734523693,
+    -0.3481952112777011,
+    -3.9728158751521123
+  ],
+  "training_loss": 0.22024725680246182,
+  "iterations": 48,
+  "training_settings": {
+    "loss": "class-balanced Brier on RMS score",
+    "slope_regularization": 0.001,
+    "input_clip": 5,
+    "initial_weights": [
+      0.45,
+      0.4,
+      0.15
+    ],
+    "parameter_bound": 6
+  }
+}

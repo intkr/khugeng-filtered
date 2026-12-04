@@ -13,6 +13,7 @@ from ..app.algorithms.goal_progress import FEATURE_NAMES, MODEL_PATH, GoalProgre
 from ..app.algorithms.hybrid import HybridAlgorithm
 from ..app.config import HybridConfig
 from ..app.types import IntentMode, IntentState, TelemetryFrame, Vec3
+from .prepare import SAMPLE_SECONDS, sampled_indices
 
 
 def read_csv(path):
@@ -75,7 +76,8 @@ def replay(directory):
     for samples in recordings(directory):
         algorithm = GoalProgressAlgorithm(ProgressModel(0, (0,) * len(FEATURE_NAMES)))
         baseline = HybridAlgorithm(HybridConfig())
-        for quest, lost, frame, intent in samples:
+        for index in sampled_indices([row[2].timestamp for row in samples]):
+            quest, lost, frame, intent = samples[index]
             algorithm.update(frame, intent)
             hybrid = baseline.update(frame, intent)
             if intent.goal_id:
@@ -83,8 +85,8 @@ def replay(directory):
     return observations
 
 
-def fit(X, y, sample_seconds=0.1):
-    # Adjacent 10 Hz samples are highly correlated. Use roughly one unit of
+def fit(X, y, sample_seconds=SAMPLE_SECONDS):
+    # Adjacent samples are highly correlated. Use roughly one unit of
     # training weight per second; the scorer itself runs on every accepted tick.
     counts = np.bincount(y.astype(int), minlength=2)
     if 0 in counts:
@@ -162,7 +164,8 @@ def main():
     report, model = evaluate(replay(args.recovered))
     print(json.dumps(report, indent=2, allow_nan=False))
     if args.write_model:
-        artifact = dict(version=1, features=FEATURE_NAMES, intercept=model.intercept, weights=model.weights)
+        artifact = dict(version=1, features=FEATURE_NAMES, sample_seconds=SAMPLE_SECONDS,
+                        intercept=model.intercept, weights=model.weights)
         MODEL_PATH.write_text(json.dumps(artifact, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 

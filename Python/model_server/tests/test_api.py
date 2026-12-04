@@ -184,6 +184,11 @@ def test_external_goal_injection(monkeypatch):
 
 
 def test_goal_progress_retreat_then_missing_route(monkeypatch):
+    from app import lostness
+    from lostness.config import AlgorithmType, LostnessConfig
+    from lostness.runtime import LostnessRuntime
+
+    monkeypatch.setattr(lostness, "_runtime", LostnessRuntime(LostnessConfig(algorithm=AlgorithmType.GOAL_PROGRESS)))
     monkeypatch.setattr(main, "INTENT_SOURCE", "external")
     post(1)
     change = {"session_id": "TEST", "based_on_sequence": 1, "timestamp": 1.0,

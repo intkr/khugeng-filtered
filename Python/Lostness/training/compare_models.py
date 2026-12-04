@@ -1,7 +1,6 @@
 """Compare Lostness rules and refitted models on identical held-out quest ticks."""
 
 import argparse
-from bisect import bisect_right
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -17,19 +16,7 @@ from ..app.algorithms.mock_weighted import MockWeightedAlgorithm
 from ..app.config import HybridConfig, MockWeightedConfig
 from . import train_dynamic, train_goal_progress
 from .train import fit_and_score
-
-
-def one_hz(samples):
-    """Use the last observation at or before each tick, as in training.prepare."""
-    times = [sample[2].timestamp for sample in samples]
-    tick = times[0]
-    previous = -1
-    while tick <= times[-1] + 1e-9:
-        index = bisect_right(times, tick + 1e-9) - 1
-        if index != previous:
-            yield samples[index]
-            previous = index
-        tick += 1.0
+from .prepare import SAMPLE_SECONDS, sampled_indices
 
 
 def collect(recordings, sample_seconds):
@@ -44,7 +31,8 @@ def collect(recordings, sample_seconds):
         history = FeatureHistory(5, sample_seconds)
         # Coefficients are fitted inside each fold. Only collect online features here.
         goal = GoalProgressAlgorithm(ProgressModel(0, (0,) * len(FEATURE_NAMES)))
-        for quest, label, frame, intent in (one_hz(samples) if sample_seconds == 1 else samples):
+        for index in sampled_indices([row[2].timestamp for row in samples], sample_seconds):
+            quest, label, frame, intent = samples[index]
             results = [algorithm.update(frame, intent) for algorithm in algorithms]
             goal.update(frame, intent)
             if intent.goal_id:
@@ -114,7 +102,7 @@ def main():
     parser.add_argument("recovered", type=Path)
     args = parser.parse_args()
     sessions = list(train_goal_progress.recordings(args.recovered))
-    report = {rate: compare(sessions, period) for rate, period in (("recorded_10hz", .1), ("1hz", 1.0))}
+    report = {"2hz": compare(sessions, SAMPLE_SECONDS)}
     print(json.dumps(report, indent=2, allow_nan=False))
 
 

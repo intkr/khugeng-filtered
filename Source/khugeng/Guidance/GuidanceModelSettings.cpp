@@ -24,7 +24,15 @@ FString UGuidanceModelSettings::GetLostnessAlgorithmEnvValue() const
 	switch (LostnessAlgorithm)
 	{
 	case EGuidanceLostnessAlgorithm::MockWeighted: return TEXT("mock_weighted");
-	case EGuidanceLostnessAlgorithm::GoalProgress:
-	default:                                       return TEXT("goal_progress");
+	case EGuidanceLostnessAlgorithm::GoalProgress: return TEXT("goal_progress");
+	case EGuidanceLostnessAlgorithm::Hybrid: return TEXT("hybrid");
+	case EGuidanceLostnessAlgorithm::HybridPower: return TEXT("hybrid_power");
+	case EGuidanceLostnessAlgorithm::LearnedWeighted: return TEXT("learned_weighted");
+	case EGuidanceLostnessAlgorithm::DynamicWeighted: return TEXT("dynamic_weighted");
+	case EGuidanceLostnessAlgorithm::Logistic: return TEXT("logistic");
+	case EGuidanceLostnessAlgorithm::RandomForest: return TEXT("random_forest");
+	case EGuidanceLostnessAlgorithm::LearnedTemporal: return TEXT("learned_temporal");
+	case EGuidanceLostnessAlgorithm::HybridAccumulated:
+	default: return TEXT("hybrid_accumulated");
 	}
 }

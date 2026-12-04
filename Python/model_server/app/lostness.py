@@ -3,13 +3,18 @@
 #   - pydantic 스키마 ↔ 라이브러리 dataclass 변환
 #   - 음수 POI 거리(경로 탐색 실패)는 라이브러리에 넘기지 않음
 #   - reason: 라이브러리 결과에 없으므로 여기서 추론
-# 알고리즘은 lostness/config.py에서 선택하며, Goal Progress는 배포된 JSON 가중치를 읽는다.
+# 에디터의 선택값이 없으면 lostness/config.py의 기본 알고리즘을 사용한다.
+
+import os
 
 from lostness import runtime as lib_runtime, types as lib
+from lostness.config import ALGORITHM, AlgorithmType, LostnessConfig
 
 from .schemas import TelemetryFrame, IntentOut, LostnessOut
 
-_runtime = lib_runtime.LostnessRuntime()          # 서버 시작 시 1회 생성, session_id별 상태는 라이브러리가 관리
+_runtime = lib_runtime.LostnessRuntime(LostnessConfig(
+    algorithm=AlgorithmType(os.getenv("LOSTNESS_ALGORITHM", ALGORITHM.value))
+))
 
 
 def _vec(v) -> lib.Vec3:
