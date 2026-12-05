@@ -20,7 +20,15 @@ UENUM(BlueprintType)
 enum class EGuidanceLostnessAlgorithm : uint8
 {
 	GoalProgress UMETA(DisplayName="Goal progress (goal_progress)"),
-	MockWeighted UMETA(DisplayName="Mock weighted (mock_weighted)")
+	MockWeighted UMETA(DisplayName="Mock weighted (mock_weighted)"),
+	Hybrid UMETA(DisplayName="Hybrid (hybrid)"),
+	HybridAccumulated UMETA(DisplayName="Hybrid accumulated (hybrid_accumulated)"),
+	HybridPower UMETA(DisplayName="Hybrid power (hybrid_power)"),
+	LearnedWeighted UMETA(DisplayName="Learned weighted (learned_weighted)"),
+	DynamicWeighted UMETA(DisplayName="Dynamic weighted (dynamic_weighted)"),
+	Logistic UMETA(DisplayName="Logistic (logistic)"),
+	RandomForest UMETA(DisplayName="Random forest (random_forest)"),
+	LearnedTemporal UMETA(DisplayName="Temporal forest (learned_temporal)")
 };
 
 UCLASS(config=Game, defaultconfig, meta=(DisplayName="Guidance Models"))
@@ -37,7 +45,7 @@ public:
 
 	/** Lostness 계산 알고리즘. 서버 환경변수 LOSTNESS_ALGORITHM으로 전달된다. */
 	UPROPERTY(Config, EditAnywhere, Category="Lostness")
-	EGuidanceLostnessAlgorithm LostnessAlgorithm = EGuidanceLostnessAlgorithm::GoalProgress;
+	EGuidanceLostnessAlgorithm LostnessAlgorithm = EGuidanceLostnessAlgorithm::HybridAccumulated;
 
 	FString GetIntentModelEnvValue() const;
 	FString GetLostnessAlgorithmEnvValue() const;

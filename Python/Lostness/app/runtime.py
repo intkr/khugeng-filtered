@@ -145,6 +145,8 @@ class LostnessRuntime:
         learned = {
             AlgorithmType.LEARNED_WEIGHTED: (LearnedWeightedAlgorithm, self._config.learned_weighted),
             AlgorithmType.LEARNED_CLASSIFIER: (LearnedClassifierAlgorithm, self._config.learned_classifier),
+            AlgorithmType.RANDOM_FOREST: (LearnedClassifierAlgorithm, self._config.random_forest),
+            AlgorithmType.LOGISTIC: (LearnedClassifierAlgorithm, self._config.logistic),
             AlgorithmType.LEARNED_TEMPORAL: (LearnedTemporalAlgorithm, self._config.learned_temporal),
         }
         if self._config.algorithm in learned:
@@ -172,14 +174,6 @@ class LostnessRuntime:
         if self._config.algorithm == AlgorithmType.HYBRID_POWER:
             return HybridPowerAlgorithm(
                 self._config.hybrid_power
-            )
-
-        if (
-            self._config.algorithm
-            == AlgorithmType.RANDOM_FOREST
-        ):
-            raise NotImplementedError(
-                "RandomForestAlgorithm is not implemented yet."
             )
 
         raise ValueError(

@@ -21,9 +21,9 @@ def recording(directory, name):
         # Normal approach followed by a continuous walk away from the goal.
         x = i * 100 if i < 35 else 3500 - (i - 35) * 100
         rows.append({
-            "session_elapsed_seconds": float(i), "current_objective_id": "Goal",
+            "session_elapsed_seconds": i * 0.5, "current_objective_id": "Goal",
             "player_x_cm": x, "player_y_cm": 0, "player_z_cm": 0,
-            "velocity_x_cm_s": 100 if i < 35 else -100,
+            "velocity_x_cm_s": 200 if i < 35 else -200,
             "velocity_y_cm_s": 0, "velocity_z_cm_s": 0,
             "camera_yaw_deg": 0, "camera_pitch_deg": 0,
             "nav_path_distance_cm": 10000 - x,
@@ -80,10 +80,10 @@ class TrainingTests(unittest.TestCase):
                 runtime = LostnessRuntime(LostnessConfig(algorithm=kind, **{
                     field: LearnedModelConfig(str(model_path))}))
                 for i, row in enumerate(rows):
-                    frame = TelemetryFrame("runtime", i, float(i),
+                    frame = TelemetryFrame("runtime", i, row["session_elapsed_seconds"],
                         Vec3(row["player_x_cm"], 0, 0), Vec3(row["velocity_x_cm_s"], 0, 0),
                         0, 0, None, {"Goal": row["nav_path_distance_cm"]})
-                    intent = IntentState("runtime", i, float(i), IntentMode.COMMITTED, "Goal", 1)
+                    intent = IntentState("runtime", i, frame.timestamp, IntentMode.COMMITTED, "Goal", 1)
                     result = runtime.update(frame, intent)
                     if result.enabled:
                         # Temporal history is oldest-to-current and never uses future frames.
