@@ -45,6 +45,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Objective", meta=(ClampMin="0.1", ClampMax="10.0"))
 	float NavigationQueryRateHz = 1.0f;
 
+	/** Upper bound on NavMesh path queries for non-objective POIs per refresh. Nearest-first by straight line. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Objective", meta=(ClampMin="0", ClampMax="50"))
+	int32 MaxPoiNavQueriesPerRefresh = 3;
+
 	/** Session identifiers are captured when a new recording starts. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadWrite, Category="Telemetry|Session")
 	FString ParticipantId;
@@ -154,6 +158,10 @@ private:
 	void UpdateRecordingControls();
 	FVector ResolveObjectiveLocation(bool& bOutHasObjective) const;
 	double ResolveNavigationDistance(const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn);
+	/** NavMesh path distance from the player to one actor. Returns -1 and sets OutStatus when the query fails. */
+	double MeasureNavigationDistance(AActor* Target, const FVector& PlayerLocation, const FVector& GoalLocation, APawn* PlayerPawn,
+		FString& OutStatus, FVector& OutGoal, bool& bOutHasGoal);
+	void RefreshPoiNavigationDistances(const FVector& PlayerLocation, APawn* PlayerPawn);
 	void InvalidateNavigationDistance();
 	static FString EscapeCsv(const FString& Value);
 
@@ -202,4 +210,8 @@ private:
 	double CachedNavigationDistanceCm = -1.0;
 	double LastNavigationQuerySeconds = 0.0;
 	bool bNavigationQueryValid = false;
+	/** Latest NavMesh distance per AQuestObjectiveActor POI (ObjectiveId -> cm). Refreshed at NavigationQueryRateHz. */
+	TMap<FString, double> CachedPoiNavDistances;
+	double LastPoiNavigationQuerySeconds = 0.0;
+	bool bPoiNavigationValid = false;
 };

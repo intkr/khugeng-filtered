@@ -12,13 +12,14 @@ class AlgorithmType(str, Enum):
     HYBRID_POWER = "hybrid_power"
     LEARNED_WEIGHTED = "learned_weighted"
     LEARNED_CLASSIFIER = "learned_classifier"
+    LOGISTIC = "logistic"
     LEARNED_TEMPORAL = "learned_temporal"
 
 
 # ============================================================
 # 현재 사용할 알고리즘
 # 이것만 바꾸면 됨
-ALGORITHM = AlgorithmType.GOAL_PROGRESS
+ALGORITHM = AlgorithmType.HYBRID_ACCUMULATED
 # ============================================================
 
 # ============================================================
@@ -52,7 +53,7 @@ class MockWeightedConfig:
 
 @dataclass(frozen=True)
 class RandomForestConfig:
-    model_path: str = "models/lostness_rf.joblib"
+    model_path: str = "models/lostness_random_forest.joblib"
     probability_threshold: float = 0.65
     window_seconds: float = 20.0
 
@@ -125,6 +126,9 @@ class LostnessConfig:
         default_factory=lambda: LearnedModelConfig("models/lostness_weights.json")
     )
     learned_classifier: LearnedModelConfig = field(default_factory=LearnedModelConfig)
+    logistic: LearnedModelConfig = field(
+        default_factory=lambda: LearnedModelConfig("models/lostness_logistic.joblib")
+    )
     learned_temporal: LearnedModelConfig = field(
         default_factory=lambda: LearnedModelConfig("models/lostness_temporal_forest.joblib")
     )

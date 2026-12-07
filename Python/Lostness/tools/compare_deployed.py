@@ -1,16 +1,16 @@
-"""Evaluate the frozen Goal Progress model and both earlier baselines at the server's 1 Hz."""
+"""Evaluate the frozen Goal Progress model and both earlier baselines at the server's 2 Hz."""
 
 import argparse
 import csv
 import json
 import math
-from bisect import bisect_right
 from collections import Counter
 from pathlib import Path
 
 from ..app.config import AlgorithmType, LostnessConfig
 from ..app.runtime import LostnessRuntime
 from ..app.types import IntentMode, IntentState, TelemetryFrame, Vec3
+from ..training.prepare import sampled_indices
 
 
 def read_rows(path):
@@ -65,17 +65,6 @@ def load_recording(path):
     return samples
 
 
-def one_hz(samples):
-    times = [frame.timestamp for frame, _, _ in samples]
-    tick, previous = times[0], -1
-    while tick <= times[-1] + 1e-9:
-        index = bisect_right(times, tick + 1e-9) - 1
-        if index != previous:
-            yield samples[index]
-            previous = index
-        tick += 1
-
-
 def summarize(predictions):
     counts = Counter((segment > 0, predicted) for _, _, segment, predicted in predictions)
     tp, fn = counts[True, True], counts[True, False]
@@ -105,7 +94,8 @@ def compare(path):
               (AlgorithmType.GOAL_PROGRESS, AlgorithmType.HYBRID, AlgorithmType.MOCK_WEIGHTED)}
     predictions = {name: [] for name in models}
     goal_ticks = common = 0
-    for frame, intent, segment in one_hz(samples):
+    for index in sampled_indices([row[0].timestamp for row in samples]):
+        frame, intent, segment = samples[index]
         results = {name: runtime.update(frame, intent) for name, runtime in models.items()}
         goal_ticks += int(intent.goal_id is not None)
         if all(result.enabled for result in results.values()):

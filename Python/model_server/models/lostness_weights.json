@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "method": "weights",
+  "feature_names": [
+    "E",
+    "H",
+    "R",
+    "traveled_window_cm",
+    "net_progress_cm",
+    "speed_cm_s",
+    "camera_pitch_deg"
+  ],
+  "hybrid_config": {
+    "window_seconds": 20.0,
+    "minimum_window_seconds": 6.0,
+    "grace_seconds": 5.0,
+    "stop_speed_cm_s": 10.0,
+    "movement_epsilon_cm": 1.0,
+    "revisit_radius_cm": 300.0,
+    "departure_radius_cm": 900.0,
+    "anchor_spacing_cm": 400.0,
+    "revisit_min_elapsed_seconds": 8.0,
+    "revisit_min_travel_cm": 1000.0,
+    "revisit_full_count": 3,
+    "max_anchors": 2000,
+    "weight_efficiency": 0.45,
+    "weight_hesitation": 0.4,
+    "weight_revisit": 0.15,
+    "lost_threshold": 0.6
+  },
+  "sample_seconds": 0.5,
+  "history_steps": 1,
+  "threshold": 0.5,
+  "sklearn_version": "1.9.1",
+  "weights": [
+    0.19235399381233373,
+    0.4767446195338871,
+    0.3309013866537792
+  ]
+}

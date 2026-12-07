@@ -1,13 +1,14 @@
 import unittest
 from dataclasses import replace
 
+from ..app.config import AlgorithmType, LostnessConfig
 from ..app.runtime import LostnessRuntime
 from ..app.types import IntentMode, IntentState, TelemetryFrame, Vec3
 
 
 class GoalProgressTests(unittest.TestCase):
     def setUp(self):
-        self.runtime = LostnessRuntime()
+        self.runtime = LostnessRuntime(LostnessConfig(algorithm=AlgorithmType.GOAL_PROGRESS))
 
     def tick(self, t, *, goal="tower", epoch=1, distance=None, yaw=None, session="s"):
         frame = TelemetryFrame(

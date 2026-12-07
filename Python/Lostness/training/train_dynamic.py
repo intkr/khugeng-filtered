@@ -10,6 +10,7 @@ from scipy.optimize import minimize
 from sklearn.metrics import balanced_accuracy_score, confusion_matrix, roc_auc_score
 
 from ..app.algorithms.learned_features import FEATURE_NAMES
+from .prepare import SAMPLE_SECONDS
 
 
 def load_data(paths):
@@ -24,6 +25,8 @@ def load_data(paths):
             raise ValueError("Duplicate original recording")
         seen.add(data["source"])
         current = (data["hybrid_config"], data["sample_seconds"])
+        if data["sample_seconds"] != SAMPLE_SECONDS:
+            raise ValueError(f"{path}: expected 2 Hz training data; prepare the original recording again")
         if contract is not None and current != contract:
             raise ValueError("Feature configuration and sampling period must match")
         contract = current

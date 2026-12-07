@@ -17,6 +17,7 @@ from sklearn.preprocessing import StandardScaler
 
 from ..app.algorithms.learned_features import FEATURE_NAMES, FeatureHistory
 from ..app.types import LostnessResult, TelemetryFrame, Vec3
+from .prepare import SAMPLE_SECONDS
 
 
 def training_rows(paths, steps):
@@ -26,6 +27,8 @@ def training_rows(paths, steps):
     for path in paths:
         data = json.loads(path.read_text(encoding="utf-8"))
         current = (data["hybrid_config"], data["sample_seconds"])
+        if data["sample_seconds"] != SAMPLE_SECONDS:
+            raise ValueError(f"{path}: expected 2 Hz training data; prepare the original recording again")
         if (data["version"] != 1 or data["legacy"] or
                 data["feature_names"] != list(FEATURE_NAMES)):
             raise ValueError(f"{path}: incompatible or legacy dataset")

@@ -42,6 +42,13 @@ def _goal_dist(f: TelemetryFrame, goal_id: str) -> float | None:
     return d if d is not None and d >= 0 else None
 
 
+def nearest_poi_nav_distance(f: TelemetryFrame) -> float | None:
+    """프레임에 들어온 POI 중 현재 플레이어와 가장 가까운 경로 거리(cm). 음수(탐색 실패)를 뺀 뒤 최솟값. 없으면 None.
+    Goal POI도 포함한다 (Goal 거리만 필요하면 _goal_dist 사용)."""
+    ds = [d for d in f.poi_nav_distance_cm.values() if d is not None and d >= 0]
+    return min(ds) if ds else None
+
+
 def recent(window: list[TelemetryFrame], window_sec: float = WINDOW_SEC) -> list[TelemetryFrame]:
     """마지막 frame 기준 window_sec 이내의 frame만 남긴다."""
     if not window:

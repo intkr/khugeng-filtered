@@ -26,7 +26,7 @@ def make_telemetry(
         timestamp=timestamp,
 
         position=Vec3(
-            x=0.0,
+            x=speed * timestamp,
             y=0.0,
             z=0.0,
         ),

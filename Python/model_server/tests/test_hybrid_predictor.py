@@ -7,10 +7,17 @@ from app.hybrid_predictor import HybridPredictor, validate_hybrid_config
 from app.rule_predictor import RuleConfigError, load_rule_config, DEFAULT_CONFIG
 
 CM, EX = "COMMITTED", "EXPLORING"
-APPROACH = dict(other_poi_approach_rate=80.0)            # 다른 POI에 접근 중 (기준 50 cm/s 초과)
-NO_APPROACH = dict(other_poi_approach_rate=0.0)
-OK = dict(APPROACH, progress_rate_short=0.3)             # 차단 조건 없는 배회 프레임 (progress_rate_short ≥ 0)
-NEAR, FAR = 100.0, 900.0                                  # 목표 경로거리 (near_goal_cm 기준 300)
+OK = {}                                                  # 차단 조건이 하나도 없는 배회 프레임 (모든 피처 0)
+NEAR, FAR = 100.0, 900.0                                 # 가장 가까운 POI 경로거리 (near_goal_cm 기준 300)
+
+# 차단 조건 각각의 "걸리는" 값 (임계값 바로 위/아래는 아래 boundary 테스트에서 확인)
+BLOCKS = [
+    dict(progress_rate_short=-0.1),
+    dict(yaw_reversal_count=4.0),
+    dict(stop_ratio=0.31),
+    dict(no_progress_sec=10.0),
+    dict(heading_change_deg=360.0),
+]
 
 
 def feats(**over):
@@ -38,19 +45,14 @@ def make(rf, **hybrid_over):
     return HybridPredictor(rf, config=cfg)
 
 
-def run(p, f, t, dist=FAR):
-    return p.predict(f, now=t, goal_distance_cm=dist)
+def run(p, f, t, nearest=FAR):
+    return p.predict(f, now=t, nearest_poi_nav_distance_cm=nearest)
 
 
-def warm(p):
-    """POI 접근 기록(t=0)만 만든다. predict를 부르면 RF 호출과 디바운스 tick이 같이 쌓이므로 직접 설정한다."""
-    p.last_poi_ts = 0.0
-
-
-# 1. 기본 배회 판정: 접근이 있고 차단 조건이 없으면 RF EXPLORING이 디바운스 후 EXPLORING
-def test_exploring_passes_when_no_block_and_poi_approach():
+# 1. 차단 조건이 없으면 RF EXPLORING이 enter 디바운스(3틱) 후 EXPLORING
+def test_exploring_passes_when_no_block():
     p = make(FakeRF(EX))
-    assert [run(p, feats(**OK), t) for t in (0, 1, 2)] == [CM, CM, EX]   # enter_consecutive_ticks = 3
+    assert [run(p, feats(**OK), t) for t in (0, 1, 2)] == [CM, CM, EX]
 
 
 # 2. RF가 COMMITTED면 COMMITTED (배회 중이면 exit 디바운스 2틱 뒤 해제)
@@ -60,133 +62,69 @@ def test_rf_committed_follows_rf_with_exit_debounce():
     assert out == [CM, CM, EX, EX, CM]
 
 
-# 3. 절대 차단: 목표 근방이어도 즉시 COMMITTED
-@pytest.mark.parametrize("bad", [
-    dict(progress_rate_short=-0.1),
-    dict(backtrack_ratio=0.31),
-])
-@pytest.mark.parametrize("dist", [NEAR, FAR])
-def test_absolute_block_is_immediate_even_near_goal(bad, dist):
+# 3. 차단 조건 하나라도 걸리면 즉시 COMMITTED (디바운스 없음), 근방이 아닐 때
+@pytest.mark.parametrize("bad", BLOCKS)
+def test_each_block_condition_is_immediate_when_far(bad):
     p = make(FakeRF(EX))
     p.exploring = True
-    assert run(p, feats(**dict(OK, **bad)), 0, dist) == CM
+    assert run(p, feats(**bad), 0, FAR) == CM
     assert p.exploring is False
 
 
-def test_backtrack_threshold_is_strict():
-    p = make(FakeRF(EX))
-    warm(p)
-    f = feats(**dict(OK, backtrack_ratio=0.3))           # 0.3 은 초과가 아니므로 차단 안 됨
-    assert [run(p, f, t) for t in (1, 2, 3)] == [CM, CM, EX]
-
-
-def test_progress_rate_short_zero_is_not_blocked():
-    p = make(FakeRF(EX))
-    f = feats(**dict(OK, progress_rate_short=0.0))
-    assert [run(p, f, t) for t in (0, 1, 2)] == [CM, CM, EX]
-
-
-# 4. 배회 부적합 (OR): 하나만 넘어도 차단 (목표에서 멀 때)
-@pytest.mark.parametrize("bad", [
-    dict(yaw_reversal_count=4.0),
-    dict(revisit_count=2.0),
-    dict(stop_ratio=0.31),
+# 3-1. 임계값 경계: 같은 조건이라도 임계값 안쪽이면 차단되지 않는다
+@pytest.mark.parametrize("ok_val", [
+    dict(progress_rate_short=0.0),
+    dict(yaw_reversal_count=3.0),
+    dict(stop_ratio=0.3),                                # stop_ratio는 초과일 때만 차단
+    dict(no_progress_sec=9.9),
+    dict(heading_change_deg=359.9),
 ])
-def test_or_conditions_block_when_far_from_goal(bad):
+def test_values_inside_thresholds_do_not_block(ok_val):
     p = make(FakeRF(EX))
-    warm(p)
-    p.exploring = True
-    assert run(p, feats(**dict(OK, **bad)), 1, FAR) == CM
-    assert p.exploring is False
+    assert [run(p, feats(**ok_val), t, FAR) for t in (0, 1, 2)] == [CM, CM, EX]
 
 
-def test_or_thresholds_below_limits_do_not_block():
+# 4. 근방 예외: 가장 가까운 POI가 near_goal_cm 이하이면 모든 차단 조건을 무시한다
+@pytest.mark.parametrize("bad", BLOCKS)
+def test_near_goal_exempts_all_block_conditions(bad):
     p = make(FakeRF(EX))
-    warm(p)
-    f = feats(**dict(OK, yaw_reversal_count=3.0, revisit_count=1.0, stop_ratio=0.3))
-    assert [run(p, f, t, FAR) for t in (1, 2, 3)] == [CM, CM, EX]
+    assert [run(p, feats(**bad), t, NEAR) for t in (0, 1, 2)] == [CM, CM, EX]
 
 
-# 5. 근방 예외: 목표 근방이면 배회 부적합 조건을 무시한다 (절대 차단은 그대로)
-@pytest.mark.parametrize("bad", [
-    dict(yaw_reversal_count=4.0),
-    dict(revisit_count=2.0),
-    dict(stop_ratio=0.5),
-])
-def test_near_goal_ignores_or_conditions(bad):
+def test_near_boundary_is_inclusive():
+    f = feats(yaw_reversal_count=5.0)
     p = make(FakeRF(EX))
-    warm(p)
-    f = feats(**dict(OK, **bad))
-    assert [run(p, f, t, NEAR) for t in (1, 2, 3)] == [CM, CM, EX]
-
-
-def test_near_goal_boundary_is_inclusive():
-    p = make(FakeRF(EX))
-    warm(p)
-    f = feats(**dict(OK, yaw_reversal_count=5.0))
-    assert [run(p, f, t, 300.0) for t in (1, 2, 3)] == [CM, CM, EX]   # near_goal_cm(300) 이하이면 근방
+    assert [run(p, f, t, 300.0) for t in (0, 1, 2)] == [CM, CM, EX]   # 300 이하 → 근방
     p2 = make(FakeRF(EX))
-    warm(p2)
-    assert [run(p2, f, t, 300.1) for t in (1, 2, 3)] == [CM, CM, CM]  # 초과이면 차단
+    assert run(p2, f, 0, 300.1) == CM                                 # 초과 → 차단
 
 
-def test_near_goal_does_not_exempt_absolute_blocks():
+def test_no_nearest_distance_means_not_near():
     p = make(FakeRF(EX))
-    warm(p)
-    p.exploring = True
-    assert run(p, feats(**dict(OK, progress_rate_short=-0.2)), 1, NEAR) == CM
+    assert run(p, feats(yaw_reversal_count=5.0), 0, None) == CM
 
 
-def test_no_goal_distance_means_not_near():
+# 5. 제거된 조건(백트래킹, 재방문, POI 접근 타임아웃)은 더 이상 차단하지 않는다
+def test_removed_conditions_do_not_block():
     p = make(FakeRF(EX))
-    warm(p)
-    p.exploring = True
-    f = feats(**dict(OK, yaw_reversal_count=5.0))
-    assert p.predict(f, now=1, goal_distance_cm=None) == CM
+    f = feats(backtrack_ratio=0.9, revisit_count=5.0, other_poi_approach_rate=0.0)
+    assert [run(p, f, t, FAR) for t in (0, 1, 2)] == [CM, CM, EX]
 
 
-# 6. 시간 제한: 마지막 POI 접근 이후 poi_timeout_sec 이상 경과하면 COMMITTED
-def test_timeout_reverts_to_committed_after_no_poi_approach():
-    p = make(FakeRF(EX), poi_timeout_sec=10.0)
-    for t in range(3):                                     # 0,1,2초에 접근 → 배회 진입
-        run(p, feats(**OK), t)
-    assert p.exploring is True
-    quiet = feats(progress_rate_short=0.3)                 # 접근 없이 진행만 함
-    assert run(p, quiet, 11.0) == EX                       # 마지막 접근 2초 → 9초 경과
-    assert run(p, quiet, 12.0) == CM                       # 10초 경과 → 복귀
-
-
-def test_timeout_resets_when_poi_approached_again():
-    p = make(FakeRF(EX), poi_timeout_sec=10.0)
-    for t in range(3):
-        run(p, feats(**OK), t)
-    run(p, feats(**OK), 9.0)                               # 접근 갱신 → 기준 시각 9초
-    assert run(p, feats(progress_rate_short=0.3), 15.0) == EX   # 6초만 경과
-
-
-def test_no_poi_approach_ever_blocks_exploring():
+# 6. 차단 프레임은 enter 디바운스 카운터를 0으로 되돌린다
+def test_block_resets_enter_debounce():
     p = make(FakeRF(EX))
-    quiet = feats(progress_rate_short=0.3)
-    assert [run(p, quiet, t) for t in range(5)] == [CM] * 5
+    ok, bad = feats(), feats(stop_ratio=0.5)
+    seq = [ok, ok, bad, ok, ok, ok]
+    assert [run(p, f, t, FAR) for t, f in enumerate(seq)] == [CM, CM, CM, CM, CM, EX]
 
 
-def test_timeout_blocks_reentry_until_next_approach():
-    p = make(FakeRF(EX), poi_timeout_sec=5.0)
-    quiet = feats(progress_rate_short=0.3)
-    for t in range(3):
-        run(p, feats(**OK), t)                             # 배회 진입
-    assert run(p, quiet, 8.0) == CM                        # 2초 기준 6초 경과 → 복귀
-    assert run(p, quiet, 9.0) == CM                        # RF는 계속 EXPLORING이지만 차단 유지
-    assert run(p, feats(**OK), 10.0) == CM                 # 접근 재개: enter 디바운스 1틱째
-    assert run(p, feats(**OK), 11.0) == CM
-    assert run(p, feats(**OK), 12.0) == EX                 # 3틱 연속 통과 후 재진입
-
-
-# 7. now가 없으면 명시적으로 실패
-def test_now_is_required():
-    p = make(FakeRF(EX))
-    with pytest.raises(ValueError, match="now"):
-        p.predict(feats(**APPROACH))
+# 7. 설정 임계값을 바꾸면 판정도 바뀐다
+def test_config_threshold_is_used():
+    p = make(FakeRF(EX), no_progress_max_sec=5.0)
+    assert run(p, feats(no_progress_sec=5.0), 0, FAR) == CM
+    p2 = make(FakeRF(EX), no_progress_max_sec=5.0)
+    assert [run(p2, feats(no_progress_sec=4.9), t, FAR) for t in (0, 1, 2)] == [CM, CM, EX]
 
 
 # 8. for_session은 RF·설정은 공유하고 상태는 분리
@@ -200,14 +138,26 @@ def test_for_session_gets_fresh_state_but_shares_rf():
     assert s1.exploring is True and s2.exploring is False
 
 
-# 9. 설정 검증
+# 9. reset은 배회 상태와 디바운스 카운터를 비운다
+def test_reset_clears_state():
+    p = make(FakeRF(EX))
+    for t in range(3):
+        run(p, feats(**OK), t)
+    assert p.exploring is True
+    p.reset()
+    assert p.exploring is False and p.enter_ticks == 0 and p.exit_ticks == 0
+
+
+# 10. 설정 검증
 def test_hybrid_section_is_validated():
     cfg = load_rule_config(DEFAULT_CONFIG)
     with pytest.raises(RuleConfigError, match="hybrid"):
         validate_hybrid_config({"explore": {}, "progress": {}}, "x")
-    with pytest.raises(RuleConfigError, match="poi_timeout_sec"):
-        validate_hybrid_config(dict(cfg, hybrid={"poi_timeout_sec": 0, "near_goal_cm": 500.0}), "x")
     with pytest.raises(RuleConfigError, match="near_goal_cm"):
-        validate_hybrid_config(dict(cfg, hybrid={"poi_timeout_sec": 5.0, "near_goal_cm": -1}), "x")
-    with pytest.raises(RuleConfigError, match="near_goal_cm"):
-        validate_hybrid_config(dict(cfg, hybrid={"poi_timeout_sec": 5.0}), "x")
+        validate_hybrid_config(dict(cfg, hybrid={"near_goal_cm": -1, "no_progress_max_sec": 10, "heading_change_max_deg": 360}), "x")
+    with pytest.raises(RuleConfigError, match="no_progress_max_sec"):
+        validate_hybrid_config(dict(cfg, hybrid={"near_goal_cm": 300, "no_progress_max_sec": 0, "heading_change_max_deg": 360}), "x")
+    with pytest.raises(RuleConfigError, match="heading_change_max_deg"):
+        validate_hybrid_config(dict(cfg, hybrid={"near_goal_cm": 300, "no_progress_max_sec": 10, "heading_change_max_deg": 0}), "x")
+    with pytest.raises(RuleConfigError, match="no_progress_max_sec"):
+        validate_hybrid_config(dict(cfg, hybrid={"near_goal_cm": 300, "heading_change_max_deg": 360}), "x")

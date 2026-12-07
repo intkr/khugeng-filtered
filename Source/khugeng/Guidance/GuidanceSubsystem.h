@@ -64,7 +64,7 @@ public:
 	void ConnectToQuestActor(AQuestActor* Actor);
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Streetlight Parameters"))
 	void SetStreetlightParameters(FStreetlightGuidanceParameters Parameters, FStreetlightGuidanceMetaParameters MetaParameters);
-	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Streetlight Parameters"))
+	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Guidance Attributes"))
 	void SetGuidanceAttributes(EGuidanceType Type, FGuidanceAttributes Attribute);
 	UFUNCTION(BlueprintCallable, Category = "Guidance", meta = (DisplayName = "Set Guidance Spawn Mode"))
 	void SetGuidanceSpawnMode(EGuidanceSpawnMode Mode);
